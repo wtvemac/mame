@@ -485,7 +485,7 @@ bool wtvpointer_device::update_table()
 
 			if (!m_table_logged)
 			{
-				popmessage("Pointer support enabled (patched approm %u)", guest_read(table_ptr + T_BUILD));
+				popmessage("Pointer support enabled");
 				m_table_logged = true;
 			}
 		}
