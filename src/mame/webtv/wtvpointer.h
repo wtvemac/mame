@@ -45,6 +45,12 @@ private:
 	static constexpr unsigned HEARTBEAT_TIMEOUT = 120; // about two seconds of input frames
 	static constexpr uint32_t MAX_DISPLAY_SIZE = 4096;
 
+	static constexpr uint32_t UTV_WPTR_BASE = 0x80000740;
+	static constexpr uint32_t UTV_WPTR_MAGIC = 0x55545650; // UTVP
+	static constexpr uint32_t UTV_WPTR_PAGE_SEARCH_COUNT = 0x2000; // Search 8192 pages (32MB)
+	static constexpr uint32_t UTV_WPTR_PAGE_SEARCH_STRIDE = 0x1000; // 4kB pages
+	static constexpr uint32_t UTV_WPTR_PAGE_SEARCH_DELAY = 60; // in ticks
+
 	static constexpr std::chrono::milliseconds LONG_PRESS_TIME{600};
 	static constexpr int32_t DRAG_DISTANCE = 12;
 	static constexpr float EDGE_WIDTH = 0.05f; // fraction of the screen width
@@ -125,6 +131,9 @@ private:
 	int32_t m_click_x = 0;
 	int32_t m_click_y = 0;
 
+	unsigned m_wince_scan_delay = 0;
+	uint32_t m_wince_scan_next = 0;
+
 	void poll();
 
 	static void unorient_point(const layout_view_item &item, float &x, float &y);
@@ -142,6 +151,8 @@ private:
 	bool update_table();
 	void clear_table();
 	void send_table_event(uint32_t cmd, int32_t param1, int32_t param2);
+	bool is_wince_table_valid(uint32_t table);
+	uint32_t find_wince_table();
 
 	uint32_t guest_read(uint32_t vaddr);
 	void guest_write(uint32_t vaddr, uint32_t data);

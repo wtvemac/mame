@@ -77,6 +77,9 @@ void wtvpointer_device::device_reset()
 
 	m_sent_x = -1;
 	m_sent_y = -1;
+
+	m_wince_scan_delay = 0;
+	m_wince_scan_next = 0;
 }
 
 void wtvpointer_device::unorient_point(const layout_view_item &item, float &x, float &y)
@@ -102,13 +105,19 @@ void wtvpointer_device::poll()
 	bool clicked = std::exchange(m_host_click, false);
 
 	const bool table_live = update_table();
-	if (!m_host_inside || !table_live)
+	if (!m_host_inside || (!table_live && !m_table_live))
 	{
 		m_host_down = false;
 		m_click_queued = false;
 		m_navigation_pending = 0;
 
 		clear_scroll();
+
+		return;
+	}
+	else if (!table_live)
+	{
+		m_host_click = clicked;
 
 		return;
 	}
@@ -433,25 +442,38 @@ void wtvpointer_device::clear_table()
 
 bool wtvpointer_device::update_table()
 {
-	const uint32_t table = wtvfart::find_feature(m_hostcpu->space(AS_PROGRAM), wtvfart::FEATURE_POINTER);
-	if (!table || !wtvpointer_device::table_address_valid(table) || guest_read(table + T_MAGIC) != wtvfart::MAGIC || wtvpointer_device::guest_read(table + T_VERSION) != TABLE_VERSION)
+	// The browser on the UltimateTV (or really a WinCE-based OS on a any box) runs in an exe
+	// I will patch the exe but the pointer table will live within the exe's address space.
+	// The user-mode exe wont have access to physical memory that the WebTV OS easily has access to.
+	// So we need to go one step further to find the table.
+
+	const uint32_t webtvos_table_ptr = wtvfart::find_feature(m_hostcpu->space(AS_PROGRAM), wtvfart::FEATURE_POINTER);
+
+	const bool use_wince_table = (!webtvos_table_ptr && std::string_view(machine().system().name) == "wtv2utv");
+
+	const int32_t table_ptr = (use_wince_table) ? wtvpointer_device::find_wince_table() : webtvos_table_ptr;
+
+	if (!table_ptr || !wtvpointer_device::table_address_valid(table_ptr) || guest_read(table_ptr + T_MAGIC) != wtvfart::MAGIC || wtvpointer_device::guest_read(table_ptr + T_VERSION) != TABLE_VERSION)
 	{
 		wtvpointer_device::clear_table();
 
 		return false;
 	}
 
-	const uint32_t heartbeat = guest_read(table + T_HEARTBEAT);
-	if (table != m_table)
+	const uint32_t heartbeat = guest_read(table_ptr + T_HEARTBEAT);
+	const bool heartbeat_advanced = (heartbeat != m_table_heartbeat);
+
+	if (table_ptr != m_table)
 	{
 		wtvpointer_device::clear_table();
 
-		m_table = table;
+		m_table = table_ptr;
 		m_table_heartbeat = heartbeat;
 
 		return false; // a stale RAM signature can't enable input
 	}
-	if (heartbeat != m_table_heartbeat)
+
+	if (heartbeat_advanced)
 	{
 		m_table_heartbeat = heartbeat;
 		m_table_idle_polls = 0;
@@ -463,7 +485,7 @@ bool wtvpointer_device::update_table()
 
 			if (!m_table_logged)
 			{
-				popmessage("Pointer support enabled (patched approm %u)", guest_read(table + T_BUILD));
+				popmessage("Pointer support enabled (patched approm %u)", guest_read(table_ptr + T_BUILD));
 				m_table_logged = true;
 			}
 		}
@@ -474,14 +496,15 @@ bool wtvpointer_device::update_table()
 		m_table_pending = false;
 		m_click_queued = false;
 	}
+
 	if (!m_table_live)
 		return false;
 
-	m_table_caps = wtvpointer_device::guest_read(table + T_CAPS);
-	if (m_table_pending && wtvpointer_device::guest_read(table + T_ACK) == m_table_seq)
+	m_table_caps = wtvpointer_device::guest_read(table_ptr + T_CAPS);
+	if (m_table_pending && wtvpointer_device::guest_read(table_ptr + T_ACK) == m_table_seq)
 		m_table_pending = false;
 
-	return true;
+	return (!use_wince_table || heartbeat_advanced);
 }
 
 void wtvpointer_device::send_table_event(uint32_t cmd, int32_t param1, int32_t param2)
@@ -497,6 +520,44 @@ void wtvpointer_device::send_table_event(uint32_t cmd, int32_t param1, int32_t p
 	m_table_pending = true;
 	m_sent_x = param1;
 	m_sent_y = param2;
+}
+
+bool wtvpointer_device::is_wince_table_valid(uint32_t address)
+{
+	return address && wtvpointer_device::guest_read(address + T_MAGIC) == wtvfart::MAGIC
+		&& wtvpointer_device::guest_read(address + T_VIEW) == UTV_WPTR_MAGIC
+		&& wtvpointer_device::guest_read(address + T_VERSION) == TABLE_VERSION;
+}
+
+uint32_t wtvpointer_device::find_wince_table()
+{
+	if (wtvpointer_device::is_wince_table_valid(m_table) && m_table_idle_polls < HEARTBEAT_TIMEOUT)
+	{
+		return m_table;
+	}
+	else
+	{
+		if (m_wince_scan_delay > 0)
+		{
+			m_wince_scan_delay--;
+		}
+		else
+		{
+			m_wince_scan_delay = UTV_WPTR_PAGE_SEARCH_DELAY;
+
+			for (uint32_t pg_idx = 0; pg_idx < UTV_WPTR_PAGE_SEARCH_COUNT; pg_idx++)
+			{
+				const uint32_t address = UTV_WPTR_BASE + (m_wince_scan_next * UTV_WPTR_PAGE_SEARCH_STRIDE);
+
+				m_wince_scan_next = (m_wince_scan_next + 1) % UTV_WPTR_PAGE_SEARCH_COUNT;
+
+				if (wtvpointer_device::is_wince_table_valid(address) && address != m_table)
+					return address;
+			}
+		}
+
+		return 0;
+	}
 }
 
 uint32_t wtvpointer_device::guest_read(uint32_t vaddr)
