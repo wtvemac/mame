@@ -236,6 +236,43 @@ void mips3_device::mips3drc_add_hotspot(offs_t pc, uint32_t opcode, uint32_t cyc
 
 
 
+/*-------------------------------------------------
+    add_drc_wait_loop - add a wait loop the DRC can
+    leave until the next event while the guest OS
+    is waiting (for UltimateTV's WinCE specifically)
+-------------------------------------------------*/
+
+void mips3_device::add_drc_wait_loop(offs_t pc, u32 opcode, std::function<bool ()> waiting_check_cb)
+{
+	m_drc_wait_loops.push_back(
+		{
+			pc,
+			opcode,
+			std::move(waiting_check_cb)
+		}
+	);
+
+	if (m_core != nullptr)
+		m_core->drc_cache_dirty = true;
+}
+
+
+/*-------------------------------------------------
+    clear_drc_wait_loops - remove all wait loops
+-------------------------------------------------*/
+
+void mips3_device::clear_drc_wait_loops()
+{
+	if (m_drc_wait_loops.empty())
+		return;
+
+	m_drc_wait_loops.clear();
+	if (m_core != nullptr)
+		m_core->drc_cache_dirty = true;
+}
+
+
+
 /***************************************************************************
     CACHE MANAGEMENT
 ***************************************************************************/
@@ -1877,6 +1914,13 @@ void mips3_device::generate_checksum_block(drcuml_block &block, compiler_state &
 }
 
 
+void mips3_device::cfunc_check_wait_loop(void *param)
+{
+	auto &cpu = *static_cast<mips3_device *>(param);
+
+	cpu.m_core->arg0 = cpu.m_drc_wait_loops[cpu.m_core->arg0].waiting_check_cb();
+}
+
 /*-------------------------------------------------
     generate_sequence_instruction - generate code
     for a single instruction in a sequence
@@ -1996,6 +2040,36 @@ void mips3_device::generate_sequence_instruction(drcuml_block &block, compiler_s
 			// Unconditional tlb exception, no point going further
 			return;
 		}
+	}
+
+	const auto wait_loop_entry = std::find_if(
+		m_drc_wait_loops.begin(),
+		m_drc_wait_loops.end(),
+		[desc](const drc_wait_loop &loop)
+		{
+			return (desc->pc == loop.pc && desc->opptr == loop.opcode);
+		}
+	);
+
+	if (!desc->in_delay_slot() && !debugger_enabled() && wait_loop_entry != m_drc_wait_loops.end())
+	{
+		const uml::code_label run_loop = compiler.labelnum++;
+
+		UML_TEST(block, CPR032(COP0_Cause), 0xff00);
+		UML_JMPc(block, COND_NZ, run_loop);
+
+		save_fast_iregs(block);
+		UML_MOV(block, mem(&m_core->arg0), (wait_loop_entry - m_drc_wait_loops.begin()));
+		UML_CALLC(block, cfunc_check_wait_loop, this);
+		UML_CMP(block, mem(&m_core->arg0), 0);
+		UML_JMPc(block, COND_E, run_loop);
+
+		// Used to break out of MIPS3 and allow MAME to work on other tasks
+		UML_MOV(block, mem(&m_core->icount), 0);
+		UML_EXH(block, *m_out_of_cycles, desc->pc);
+
+		// Run the wait loop if the wait loop check returns false or if an interrupt is pending
+		UML_LABEL(block, run_loop);
 	}
 
 	if (desc->invalid_opcode())

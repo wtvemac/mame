@@ -21,6 +21,7 @@ MIPS III/IV emulator.
 #include "divtlb.h"
 
 #include <bitset>
+#include <functional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -335,6 +336,9 @@ public:
 	uint32_t mips3drc_get_options();
 	void mips3drc_add_hotspot(offs_t pc, uint32_t opcode, uint32_t cycles);
 
+	void add_drc_wait_loop(offs_t pc, u32 opcode, std::function<bool ()> waiting);
+	void clear_drc_wait_loops();
+
 	void set_endianness(endianness_t endianness);
 	endianness_t get_endianness();
 
@@ -589,6 +593,14 @@ protected:
 	}               m_hotspot[MIPS3_MAX_HOTSPOTS];
 	bool            m_isdrc;
 
+	struct drc_wait_loop
+	{
+		offs_t pc;
+		u32 opcode;
+		std::function<bool ()> waiting_check_cb;
+	};
+	std::vector<drc_wait_loop> m_drc_wait_loops;
+
 	uint64_t m_diag_ramlog_epoch;
 	uint64_t m_diag_fastram_acnt;
 	uint64_t m_diag_fastram_adur;
@@ -683,6 +695,7 @@ private:
 	void dcache_op(unsigned operation, offs_t address, offs_t physical);
 	void icache_op(offs_t address);
 	static void cfunc_dcache_op(void *param);
+	static void cfunc_check_wait_loop(void *param);
 	static void cfunc_icache_op(void *param);
 	static void cfunc_dcache_memory(void *param);
 	void static_generate_dcache_memory(drcuml_block &block, uml::code_label &label, int tlbmiss, int size, bool iswrite, bool ismasked);

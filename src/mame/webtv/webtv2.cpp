@@ -34,6 +34,10 @@
 #include "main.h"
 #include "screen.h"
 
+#include <algorithm>
+#include <cctype>
+#include <string_view>
+
 class webtv2_state : public driver_device
 {
 
@@ -194,6 +198,65 @@ private:
 
  	uint32_t m_reset_count;
 
+	// These help us find the WinCE ROM TOC, allows me to lookup DLLs and EXEs I need to scan for.
+
+	static constexpr uint32_t UTV_ROM_SIGNATURE        = 0x43454345; // ECEC
+	static constexpr uint32_t UTV_ROMHDR_TOC_OFFSET    = 0x54;
+	static constexpr uint32_t UTV_TOC_ENTRY_SIZE_BYTES = 0x20;
+	static constexpr uint32_t UTV_O32_COMPRESSED       = 0x00002000; // we skip compressed TOC entries
+	static constexpr uint32_t UTV_SLOT1_BASE           = 0x02000000; // needed to translate mapped dll addresses for Windows CE
+	static constexpr uint32_t UTV_PAGE_SIZE_BYTES      = 0x1000; // 4kB pages
+
+	// Below allows us to break out of the CPU to hand host execution time to other things while WinCE is in a wait loop.
+	// Allows us to spend time in audio timeers, SOLO timers etc... instead of consuming a lot of time in the MAME's MIPS3 DRC.
+	// MIPS3 doesn't know if we're stuck in a regular loop or a waiting loop so this (add_drc_wait_loop) allows us to specify we can break out of the loop.
+	// When these are executed millions of times it can net a significant savings.
+
+	// From what I can see the UltimateTV uses the same loop assembly for every build
+	// So I'm searching for this code to inject a waiting loop check marker:
+
+	// This is a loop inside nk.exe that finds threads that need to be executed.
+	// WinCE will context switch to that thread and start executing.
+	// We break out @ the call to OEMIdle
+	static constexpr uint32_t UTV_SCHEDULER_LOOP[] = {
+		0x40806000, // mtc0  zero, Status       ; turns interrupts off
+		0x00000000, // nop
+		0x00000000, // nop
+		0x00000000, // nop
+		0x8402d884, // lh    v0, -0x277c(zero)  ; WinCE's KData 16-bit value @ 0xffffd884
+		0x8c04d890, // lw    a0, -0x2770(zero)  ; WinCE's KData 32-bit value @ 0xffffd890
+		0x1c400003, // bgtz  v0, not_idle
+		0x00000000, // nop
+		0x0c000000, // jal   OEMIdle            ; (UTV_SCHEDULER_LOOP_JAL_IDX) this is what we'd skip
+		0x00000000, // nop
+		// not_idle:
+		0x8c04d890, // lw    a0, -0x2770(zero)  ; WinCE's KData 32-bit value @ 0xffffd890
+		0x0000d825, // move  k1, zero
+		0x34840001, // ori   a0, a0, 1
+		0x08000000, // j     scheduler loop     ; (UTV_SCHEDULER_LOOP_J_IDX)
+		0x40846000  // mtc0  a0, Status         ; [delay slot] turns interrupts back on
+	};
+	// Code at these indexes into UTV_SCHEDULER_LOOP are different per WinCE build, so they need to be checked differently (vs just a byte comparison from UTV_SCHEDULER_LOOP)
+	static constexpr uint32_t UTV_SCHEDULER_LOOP_JAL_IDX  = 8;
+	static constexpr uint32_t UTV_SCHEDULER_LOOP_J_IDX    = 13;
+
+	// This is a loop inside atadiskav.dll that we can skip while the disk is busy.
+	// This provides a bigger savings than UTV_SCHEDULER_LOOP since the disk spends a lot of CPU time waiting.
+	// We break out @ the andi instruction
+	static constexpr uint32_t UTV_ATA_BUSY_LOOP[] = {
+		0xafae0004, // sw    t6, 4(sp)          ; write ATA alternate status into the stack (@ 4(sp))
+		0x8faf0004, // lw    t7, 4(sp)          ; t7 = ATA alternate status
+		0x31f80080, // andi  t8, t7, 0x80       ; 0x80=ATA is busy so t8 = (t7 & 0x80) => ATA has a busy status if == 0x80 or nonzero
+		0x5700fffc, // bnezl t8, loop           ; If we're busy (t8 not equal to zero) then  jump to loop
+		0x904e001c  // lbu   t6, 0x1c(v0)       ; [delay slot] read raw ATA alternate status again from the hardware register
+	};
+	static constexpr uint32_t UTV_ATA_BUSY_LOOP_WAIT_IDX = 2;
+
+	offs_t m_utv_sched_pc = 0x00000000;
+	offs_t m_utv_oemidle_pc = 0x00000000;
+
+	offs_t m_utv_ata_loop_pc = 0x00000000;
+
 	void build_webtv_device(machine_config &config, webtv2_state::cpu_type_t cpu, XTAL cpu_clock, webtv2_state::mem_size_t ram_size, webtv2_state::mem_size_t rom_size, uint32_t chip_id, uint32_t sys_config, uint32_t device_config, XTAL aud_clock = AUD_44kHZ);
 
 	void base_addrmap(address_map &map);
@@ -211,6 +274,17 @@ private:
 	uint32_t bank0_flash_r(offs_t offset);
 	void bank1_flash_w(offs_t offset, uint32_t data);
 	uint32_t bank1_flash_r(offs_t offset);
+
+	uint32_t utv_read_uint32(offs_t addr) const;
+	uint8_t utv_read_uint8(offs_t addr) const;
+	void utv_wait_reset();
+	bool utv_find_wait_loops();
+
+	bool utv_sched_idle_check();
+	bool utv_ata_bsy_wait_check();
+
+	emu_timer *m_utv_wince_scan = nullptr;
+	TIMER_CALLBACK_MEMBER(utv_wince_scan);
 
 };
 
@@ -527,14 +601,254 @@ void webtv2_state::device_resolve_objects()
 	}
 }
 
+uint32_t webtv2_state::utv_read_uint32(offs_t physical) const
+{
+	const offs_t size = std::min<offs_t>(m_ram_size, m_mainram.bytes());
+
+	return (physical < size && !(physical & 3)) ? m_mainram[physical / 4] : 0;
+}
+
+uint8_t webtv2_state::utv_read_uint8(offs_t physical) const
+{
+	return uint8_t(webtv2_state::utv_read_uint32(physical & ~3) >> ((physical & 3) * 8));
+}
+
+void webtv2_state::utv_wait_reset()
+{
+	m_maincpu->clear_drc_wait_loops();
+
+	m_utv_sched_pc = 0x00000000;
+	m_utv_oemidle_pc = 0x00000000;
+
+	m_utv_ata_loop_pc = 0x00000000;
+
+	if (m_utv_wince_scan)
+		m_utv_wince_scan->adjust(attotime::from_seconds(1), 0, attotime::from_seconds(1));
+}
+
+// On startup we check every second for WinCE's code in RAM.
+// Once we find it then we  setup the wait loop hooks and then we no longer need to run utv_wince_scan
+TIMER_CALLBACK_MEMBER(webtv2_state::utv_wince_scan)
+{
+	if (utv_find_wait_loops())
+		m_utv_wince_scan->adjust(attotime::never);
+}
+
+bool webtv2_state::utv_find_wait_loops()
+{
+	const offs_t ram_size = std::min<offs_t>(m_ram_size, m_mainram.bytes());
+
+	for (offs_t base = 0; (base + UTV_PAGE_SIZE_BYTES) <= ram_size; base += UTV_PAGE_SIZE_BYTES)
+	{
+		if (webtv2_state::utv_read_uint32(base + 0x40) != UTV_ROM_SIGNATURE)
+			continue;
+
+		const uint32_t romhdr_va = webtv2_state::utv_read_uint32(base + 0x44);
+		const offs_t romhdr = romhdr_va & 0x1fffffff;
+
+		if ((romhdr_va & 0xe0000000) != 0x80000000 || webtv2_state::utv_read_uint32(romhdr + 0x08) != (base | 0x80000000))
+			continue;
+
+		const uint32_t dll_first = webtv2_state::utv_read_uint32(romhdr + 0x00);
+		const uint32_t dll_last = webtv2_state::utv_read_uint32(romhdr + 0x04);
+
+		const uint32_t image_end = webtv2_state::utv_read_uint32(romhdr + 0x0c) & 0x1fffffff;
+
+		const uint32_t module_count = webtv2_state::utv_read_uint32(romhdr + 0x10);
+
+		if (image_end <= base || image_end > ram_size || module_count > 0x400)
+			continue;
+
+		// The boot ROM may still be unpacking this image or it may be left over from a warm reset.
+		// Only check if we're within the WinCE kernel space.
+		const offs_t pc = m_maincpu->pc();
+		if (pc >= 0x80000000 && !(pc < 0xa0000000 && (pc & 0x1fffffff) >= base && (pc & 0x1fffffff) < image_end))
+			return false;
+
+		struct module_entry {
+			offs_t data;
+			uint32_t load_addr;
+			uint32_t size;
+		};
+		auto find_module = [&](std::string_view wanted_name, module_entry &found_entry)
+		{
+			for (uint32_t index = 0; index < module_count; index++)
+			{
+				const offs_t entry = romhdr + UTV_ROMHDR_TOC_OFFSET + (index * UTV_TOC_ENTRY_SIZE_BYTES);
+				const offs_t name = webtv2_state::utv_read_uint32(entry + 0x10) & 0x1fffffff;
+
+				bool match = true;
+				for (size_t i = 0; i <= wanted_name.size() && match; i++)
+				{
+					const char c = char(std::tolower(webtv2_state::utv_read_uint8(name + i)));
+					match = (i == wanted_name.size()) ? !c : (c == wanted_name[i]);
+				}
+
+				if (!match)
+					continue;
+
+				const offs_t e32 = webtv2_state::utv_read_uint32(entry + 0x14) & 0x1fffffff;
+				const offs_t o32 = webtv2_state::utv_read_uint32(entry + 0x18) & 0x1fffffff;
+				if (!(webtv2_state::utv_read_uint32(e32) & 0xffff) || (webtv2_state::utv_read_uint32(o32 + 0x14) & UTV_O32_COMPRESSED))
+					return false;
+
+				found_entry.size = webtv2_state::utv_read_uint32(o32 + 0x08);
+				found_entry.data = webtv2_state::utv_read_uint32(o32 + 0x0c) & 0x1fffffff;
+				found_entry.load_addr = webtv2_state::utv_read_uint32(o32 + 0x10);
+
+				return (found_entry.data >= base && found_entry.data < image_end && found_entry.size <= (image_end - found_entry.data));
+			}
+
+			return false;
+		};
+
+
+		///////
+		///////
+
+		module_entry nk;
+		if (find_module("nk.exe", nk))
+		{
+			for (uint32_t offset = 0; offset + sizeof(UTV_SCHEDULER_LOOP) <= nk.size; offset += 4)
+			{
+				bool match = true;
+				for (uint32_t i = 0; i < std::size(UTV_SCHEDULER_LOOP) && match; i++)
+				{
+					const uint32_t word = webtv2_state::utv_read_uint32(nk.data + offset + (i * 4));
+
+					if (i == UTV_SCHEDULER_LOOP_JAL_IDX || i == UTV_SCHEDULER_LOOP_J_IDX)
+						match = ((word & 0xfc000000) == UTV_SCHEDULER_LOOP[i]);
+					else
+						match = word == UTV_SCHEDULER_LOOP[i];
+				}
+
+				if (!match)
+					continue;
+
+				const offs_t sched_pc = (nk.data | 0x80000000) + offset;
+				const uint32_t jal = webtv2_state::utv_read_uint32(nk.data + offset + (UTV_SCHEDULER_LOOP_JAL_IDX * 4));
+				const offs_t oemidle_pc = (sched_pc & 0xf0000000) | ((jal & 0x03ffffff) << 2);
+
+				if (webtv2_state::utv_read_uint32(oemidle_pc & 0x1fffffff) == 0x03e00008 && webtv2_state::utv_read_uint32((oemidle_pc & 0x1fffffff) + 4) == 0x00000000)
+				{
+					m_utv_sched_pc = sched_pc;
+					m_utv_oemidle_pc = oemidle_pc;
+				}
+
+				break;
+			}
+		}
+
+		if (m_utv_oemidle_pc)
+		{
+			m_maincpu->add_drc_wait_loop(
+				m_utv_oemidle_pc,
+				0x03e00008,
+				[this]()
+				{
+					return webtv2_state::utv_sched_idle_check();
+				}
+			);
+		}
+
+		///////
+		///////
+
+		module_entry atadiskav;
+		if (find_module("atadiskav.dll", atadiskav))
+		{
+			for (uint32_t offset = 0; offset + sizeof(UTV_ATA_BUSY_LOOP) <= atadiskav.size; offset += 4)
+			{
+				bool match = true;
+
+				for (uint32_t i = 0; i < std::size(UTV_ATA_BUSY_LOOP) && match; i++)
+					match = webtv2_state::utv_read_uint32(atadiskav.data + offset + (i * 4)) == UTV_ATA_BUSY_LOOP[i];
+
+				if (!match)
+					continue;
+
+				offs_t loop_pc = atadiskav.load_addr + offset;
+
+				if (loop_pc >= UTV_SLOT1_BASE && loop_pc < UTV_SLOT1_BASE * 2)
+					loop_pc -= UTV_SLOT1_BASE;
+
+				if (loop_pc >= dll_first && loop_pc < dll_last)
+					m_utv_ata_loop_pc = loop_pc;
+
+				break;
+			}
+		}
+
+		if (m_utv_ata_loop_pc)
+		{
+			m_maincpu->add_drc_wait_loop(
+				m_utv_ata_loop_pc + (UTV_ATA_BUSY_LOOP_WAIT_IDX * 4),
+				UTV_ATA_BUSY_LOOP[UTV_ATA_BUSY_LOOP_WAIT_IDX],
+				[this]()
+				{
+					return webtv2_state::utv_ata_bsy_wait_check();
+				}
+			);
+		}
+
+		return true;
+	}
+
+	return false;
+}
+
+bool webtv2_state::utv_sched_idle_check()
+{
+	// This is always called when the CPU scheduler is idle so these are just sanity checks to check state, making sure the code underneath is what we expect.
+
+	return (
+		uint32_t(m_maincpu->state_int(MIPS3_R31)) == (m_utv_sched_pc + 0x28)
+		&& m_mainram[((m_utv_oemidle_pc & 0x1fffffff) / 4) + 1] == 0x00000000
+	);
+}
+
+bool webtv2_state::utv_ata_bsy_wait_check()
+{
+	const uint32_t status = m_maincpu->state_int(MIPS3_R15); // the t7 reg from the ATA code
+
+	// status == ATA not busy then keep running code
+	if (!(status & 0x80))
+		return false;
+
+	// These are sanity checks to make sure the code we hooked onto hasn't changed for whatever reason
+
+	// t7!=t6 which should never happen
+	if (status != m_maincpu->state_int(MIPS3_R14))
+		return false;
+
+	// Makes sure v0 is the ATA hardware address
+	address_space *space;
+	offs_t status_reg_addr = uint32_t(m_maincpu->state_int(MIPS3_R2));
+	if (!m_maincpu->translate(AS_PROGRAM, device_memory_interface::TR_READ, status_reg_addr, space) || (status_reg_addr & 0x1fffffff) != 0x1e400000)
+		return false;
+
+	// Make sure t7 matches the ATA alternate status register
+	return (status == uint8_t(m_ata->cs1_r(6)));
+}
+
 void webtv2_state::machine_start()
 {
 	m_reset_count = 0x00000000;
+
+	if (strcmp(machine().system().name, "wtv2utv") == 0)
+	{
+		m_utv_wince_scan = timer_alloc(FUNC(webtv2_state::utv_wince_scan), this);
+
+		machine().save().register_postload(save_prepost_delegate(FUNC(webtv2_state::utv_wait_reset), this));
+	}
 }
 
 void webtv2_state::machine_reset()
 {
 	m_reset_count++;
+
+	if (m_utv_wince_scan)
+		utv_wait_reset();
 
 	game_driver driver = machine().system();
 
