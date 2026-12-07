@@ -1384,7 +1384,7 @@ void webtv2_state::webtv2_utv(machine_config& config)
 		MEM_2MB,
 		0x04120000,
 		0x034dea33,
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::HWMODEM | webtv2_state::DTV01_SAT_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB,
+		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::DTV01_SAT_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB,
 		AUD_48kHZ
 	);
 }
