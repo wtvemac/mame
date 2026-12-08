@@ -100,3 +100,34 @@ void l64734_tuner_device::write_data(u16 offset, u8 data)
 {
 	//
 }
+
+DEFINE_DEVICE_TYPE(CX24110, cx24110_tuner_device, "cx24110_tuner_device", "CX24110 Satellite Tuner")
+
+cx24110_tuner_device::cx24110_tuner_device(const machine_config &mconfig, const char *tag, device_t *owner, u16 iic_address, uint32_t clock) :
+	wtvtuner_device_base(mconfig, CX24110, tag, owner, clock, iic_address)
+{
+}
+
+void cx24110_tuner_device::device_start()
+{
+	//
+}
+
+void cx24110_tuner_device::device_reset()
+{
+	m_chip_id = 0x00;
+}
+
+u8 cx24110_tuner_device::read_data(u16 offset)
+{
+	switch (offset)
+	{
+		default:
+			return 0xff;
+	}
+}
+
+void cx24110_tuner_device::write_data(u16 offset, u8 data)
+{
+	//
+}

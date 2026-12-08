@@ -92,11 +92,12 @@ public:
 		SWMODEM           = 0x00000400,
 		WEBTV_PORT        = 0x00000800,
 		ESTAR_SAT_TUNER   = 0x00001000,
-		DTV01_SAT_TUNER   = 0x00002000, // Can use the L64734 -OR- CX24110 tuner. L64734 was used in retail boxes but had dendrite corrosion that fubared the chip over time.
-		NTSCM_CBL_TUNER   = 0x00004000,
-		NTSCJ_CBL_TUNER   = 0x00008000,
-		BT827_MEDIA_IN    = 0x00010000,
-		BT835_MEDIA_IN    = 0x00020000,
+		DTV01_SAT_TUNER   = 0x00002000, // L64734 tuner. L64734 was used in retail boxes but had dendrite corrosion that fubared the chip over time.
+		DTV02_SAT_TUNER   = 0x00004000, // CX24110 tuner used in later boxes. Found in a prototype box used during development.
+		NTSCM_CBL_TUNER   = 0x00008000,
+		NTSCJ_CBL_TUNER   = 0x00010000,
+		BT827_MEDIA_IN    = 0x00020000,
+		BT835_MEDIA_IN    = 0x00040000,
 		FUD               = 0x00080000,
 		USB               = 0x00100000,
 		PEKOE             = 0x00200000,
@@ -128,6 +129,8 @@ public:
 		m_tuner(*this, "tuner"),
 		m_l64734_tun0(*this, "l64734_tun0"),
 		m_l64734_tun1(*this, "l64734_tun1"),
+		m_cx24110_tun0(*this, "cx24110_tun0"),
+		m_cx24110_tun1(*this, "cx24110_tun1"),
 		m_bt827_in(*this, "bt827_in"),
 		m_bt835_in(*this, "bt835_in"),
 		m_pekoe(*this, "pekoe"),
@@ -148,6 +151,7 @@ public:
 	void webtv2_newclsc(machine_config& config);
 	void webtv2_estar(machine_config& config);
 	void webtv2_utv(machine_config& config);
+	void webtv2_utvdev1(machine_config& config);
 
 protected:
 
@@ -181,6 +185,8 @@ private:
 	optional_device<generic_tuner_device> m_tuner;
 	optional_device<l64734_tuner_device> m_l64734_tun0;
 	optional_device<l64734_tuner_device> m_l64734_tun1;
+	optional_device<cx24110_tuner_device> m_cx24110_tun0;
+	optional_device<cx24110_tuner_device> m_cx24110_tun1;
 
 	optional_device<bt827_decoder_device> m_bt827_in;
 	optional_device<bt835_decoder_device> m_bt835_in;
@@ -295,6 +301,8 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	m_flash_size = webtv2_state::MEM_0MB;
 	m_device_config = device_config;
 
+	bool is_utv = ((m_device_config & webtv2_state::DTV01_SAT_TUNER) != 0x00 || (m_device_config & webtv2_state::DTV02_SAT_TUNER) != 0x00);
+
 	config.set_default_layout(layout_webtv);
 
 	if (cpu == webtv2_state::MIPS_R4640_BE)
@@ -310,7 +318,7 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	m_maincpu->set_dcache_size(0x2000);
 
 	// Using a generous DRC cache for WinCE platforms.
-	if (m_device_config & webtv2_state::DTV01_SAT_TUNER || cpu == webtv2_state::MIPS_RM5230_LE || cpu == webtv2_state::MIPS_RM5231_LE)
+	if (is_utv || cpu == webtv2_state::MIPS_RM5230_LE || cpu == webtv2_state::MIPS_RM5231_LE)
 		m_maincpu->set_drc_cache_size(256 * 1024 * 1024);
 	// Using the default 32MB for other boxes.
 	else
@@ -405,6 +413,12 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 		L64734(config, m_l64734_tun0, 0x18);
 		L64734(config, m_l64734_tun1, 0x1a);
 	}
+	
+	if (m_device_config & webtv2_state::DTV02_SAT_TUNER)
+	{
+		CX24110(config, m_cx24110_tun0, 0xa8);
+		CX24110(config, m_cx24110_tun1, 0xaa);
+	}
 
 	if (m_device_config & webtv2_state::NTSCM_CBL_TUNER || m_device_config & webtv2_state::NTSCJ_CBL_TUNER)
 		TUNER(config, m_tuner, 0xc2);
@@ -424,7 +438,6 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	m_maincpu->set_system_clock(bus_clock.value());
 
 	bool softmodem_enabled = ((m_device_config & webtv2_state::SWMODEM) != 0x00);
-	bool is_utv = ((m_device_config & webtv2_state::DTV01_SAT_TUNER) != 0x00);
 
 	SOLO_ASIC(config, m_soloasic, bus_clock, chip_id, sys_config, aud_clock.value(), softmodem_enabled, is_utv);
 	m_soloasic->set_serial_id(m_serial_id);
@@ -527,7 +540,7 @@ void webtv2_state::base_addrmap(address_map &map)
 	if (m_device_config & webtv2_state::FLASHDISK)
 		map(0x1ec00000, 0x1ec07fff).rw(m_mdoc, FUNC(mdoc_collection::read32), FUNC(mdoc_collection::write32));
 
-	if (m_device_config & webtv2_state::HWMODEM)
+	if ((m_device_config & webtv2_state::HWMODEM) && !(m_device_config & (webtv2_state::DTV01_SAT_TUNER | webtv2_state::DTV02_SAT_TUNER)))
 		map(0x1e000000, 0x1e00001f).m(m_soloasic, FUNC(solo_asic_device::hardware_modem_map));
 
 	if (m_device_config & webtv2_state::PEKOE)
@@ -577,7 +590,7 @@ void webtv2_state::device_resolve_objects()
 	game_driver driver = machine().system();
 
 	uint32_t drcopts = MIPS3DRC_FASTEST_OPTIONS;
-	if(strcmp(driver.name, "wtv2utv") != 0)
+	if(strcmp(driver.name, "wtv2utv") != 0 && strcmp(driver.name, "wtv2uvd") != 0)
 		drcopts |= MIPS3DRC_INVARIANT_FASTRAM | MIPS3DRC_SMC_CHECK_PVARI;
 	else if(strcmp(driver.name, "wtv2wld") != 0)
 		drcopts |= MIPS3DRC_SMC_CHECK_PVARI;
@@ -835,7 +848,7 @@ void webtv2_state::machine_start()
 {
 	m_reset_count = 0x00000000;
 
-	if (strcmp(machine().system().name, "wtv2utv") == 0)
+	if (strcmp(machine().system().name, "wtv2utv") == 0 || strcmp(machine().system().name, "wtv2uvd") == 0)
 	{
 		m_utv_wince_scan = timer_alloc(FUNC(webtv2_state::utv_wince_scan), this);
 
@@ -852,7 +865,7 @@ void webtv2_state::machine_reset()
 
 	game_driver driver = machine().system();
 
-	if (m_reset_count <= 3 && (strcmp(driver.name, "wtv2utv") == 0 || strcmp(driver.name, "wtv2utvdev") == 0))
+	if (m_reset_count <= 3 && (strcmp(driver.name, "wtv2utv") == 0 || strcmp(driver.name, "wtv2uvd") == 0))
 	{
 		popmessage("NOTE: Startup may take several minutes.\nPress F1 to power on once the power LED stops blinking.\n");
 	}
@@ -1012,6 +1025,12 @@ uint8_t webtv2_state::iic_sda_r()
 		sda_bit &= (m_l64734_tun1->sda_read()) & 0x1;
 	}
 
+	if (m_device_config & webtv2_state::DTV02_SAT_TUNER)
+	{
+		sda_bit &= (m_cx24110_tun0->sda_read()) & 0x1;
+		sda_bit &= (m_cx24110_tun1->sda_read()) & 0x1;
+	}
+
 	if (m_device_config & webtv2_state::BT827_MEDIA_IN)
 	{
 		sda_bit &= (m_bt827_in->sda_read()) & 0x1;
@@ -1045,6 +1064,15 @@ void webtv2_state::iic_sda_w(uint8_t sda)
 
 		m_l64734_tun1->sda_write(sda);
 		m_l64734_tun1->scl_write(scl);
+	}
+
+	if (m_device_config & webtv2_state::DTV02_SAT_TUNER)
+	{
+		m_cx24110_tun0->sda_write(sda);
+		m_cx24110_tun0->scl_write(scl);
+
+		m_cx24110_tun1->sda_write(sda);
+		m_cx24110_tun1->scl_write(scl);
 	}
 
 	if (m_device_config & webtv2_state::BT827_MEDIA_IN)
@@ -1411,6 +1439,39 @@ ROM_END
 ////////////////////////////////////////////
 ////////////////////////////////////////////
 
+void webtv2_state::webtv2_utvdev1(machine_config& config)
+{
+	build_webtv_device(
+		config,
+		MIPS_RM5231_BE,
+		CPU_250MHZ,
+		MEM_32MB,
+		MEM_2MB,
+		0x09040000,
+		0x038ff233,
+		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::DTV02_SAT_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB,
+		AUD_48kHZ
+	);
+}
+
+ROM_START(wtv2uvd)
+
+	ROM_REGION(0x8, "serial_id", 0)
+	ROM_LOAD("ds2401.bin", 0x0000, 0x0008, NO_DUMP)
+
+	ROM_REGION32_BE(0x800000, "bank1", 0)
+	ROM_SYSTEM_BIOS(0, "bootrom", "UltimateTV Prototype BootROM (1.1.5, build 26509)")
+	ROMX_LOAD("bootrom.o", 0x000000, 0x200000, NO_DUMP, ROM_BIOS(0))
+
+	DISK_REGION("ata:0:hdd")
+	DISK_IMAGE("wtvuhdd", 0x0000, NO_DUMP )
+
+ROM_END
+
+////////////////////////////////////////////
+////////////////////////////////////////////
+////////////////////////////////////////////
+
 //   YEAR  NAME      PARENT  COMPAT  MACHINE         INPUT CLASS         INIT       COMPANY    FULLNAME                                                                                 FLAGS
 CONS(1997, wtv2lc2,       0,      0, webtv2_lc2,     0,    webtv2_state, base_init, "WebTV",   "WebTV 2: Plus | Sony INT-W200 / Philips MAT972 / Mitsubishi WB-2000 / Samsung SIS-100", MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2lc2
@@ -1427,4 +1488,5 @@ CONS(1999, wtv2ncl,       0,      0, webtv2_newclsc, 0,    webtv2_state, base_in
 CONS(1999, wtv2esr,       0,      0, webtv2_estar,   0,    webtv2_state, base_init, "WebTV",   "WebTV 2: Echostar | DishPlayer 7100 / DishPlayer 7200",                                 MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2esr
 CONS(2000, wtv2utv,       0,      0, webtv2_utv,     0,    webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV | Sony SAT-W60 / RCA DWD490RE / RCA DWD495RG",                      MACHINE_UNOFFICIAL)
+CONS(2002, wtv2uvd,       0,      0, webtv2_utvdev1, 0,    webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV 2002 Prototype Box",                                                MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2utv

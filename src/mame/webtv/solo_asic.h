@@ -268,6 +268,8 @@ protected:
 
 	bool m_softmodem_enabled;
 	bool m_hardmodem_enabled;
+	bool m_has_rio_hardmodem;
+	bool m_has_sucserial_hardmodem;
 	bool m_is_utv;
 	uint8_t modem_txbuff[MBUFF_MAX_SIZE];
 	uint32_t modem_txbuff_size;
@@ -291,7 +293,8 @@ private:
 	required_device<wtvir_sejin_device> m_irkbdc;
 	optional_device<ns16550_device> m_modem_uart;
 	optional_device<wtvsoftmodem_device> m_softmodem_uart;
-	required_device<wtvdbg_rs232_device> m_debug_uart;
+	optional_device<wtvdbg_rs232_device> m_debug_uart; // SUCSC0/SUCGPU: debug uart on either suc serial slot depending on the board.
+	optional_device<wtvdbg_rs232_device> m_suc_modem_uart; // SUCSC0: hardmodem device on a UltimateTV dev board
 	required_device<wtvsc_device> m_main_sc; // SUCSC0: the WebTV Smart Card on non-UTV boxes, the CA card on the UTV
 	optional_device<wtvsc_device> m_utv_sc; // SUCGPU in WebTV Smart Card on UTV boxes
 	required_device<ecp_lpt_device> m_pport;

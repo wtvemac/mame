@@ -36,6 +36,7 @@ solo_asic_device::solo_asic_device(const machine_config &mconfig, const char *ta
     m_modem_uart(*this, "modem_uart"),
 	m_softmodem_uart(*this, "smodem_uart"),
 	m_debug_uart(*this, "debug"),
+	m_suc_modem_uart(*this, "modem_suc_uart"),
 	m_main_sc(*this, "mainsc"),
 	m_utv_sc(*this, "utvsc"),
 	m_pport(*this, "pport"),
@@ -54,6 +55,8 @@ solo_asic_device::solo_asic_device(const machine_config &mconfig, const char *ta
 	m_softmodem_enabled = softmodem_enabled;
 	m_hardmodem_enabled = !softmodem_enabled;
 	m_is_utv = is_utv;
+	m_has_rio_hardmodem = (!softmodem_enabled && !is_utv);
+	m_has_sucserial_hardmodem = (!softmodem_enabled && is_utv);
 }
 
 static DEVICE_INPUT_DEFAULTS_START(wtv_modem)
@@ -294,7 +297,7 @@ void solo_asic_device::device_add_mconfig(machine_config &config)
 		rs232.ri_handler().set(m_softmodem_uart, FUNC(wtvsoftmodem_device::ri_w));
 		rs232.cts_handler().set(m_softmodem_uart, FUNC(wtvsoftmodem_device::cts_w));
 	}
-	else
+	else if(m_has_rio_hardmodem)
 	{
 		NS16550(config, m_modem_uart, 1.8432_MHz_XTAL);
 		m_modem_uart->out_tx_callback().set("modem", FUNC(rs232_port_device::write_txd));
@@ -310,6 +313,14 @@ void solo_asic_device::device_add_mconfig(machine_config &config)
 		rs232.ri_handler().set(m_modem_uart, FUNC(ns16450_device::ri_w));
 		rs232.cts_handler().set(m_modem_uart, FUNC(ns16450_device::cts_w));
 	}
+	else if (m_has_sucserial_hardmodem)
+	{
+		// Using the debug UART device to handle suc serial data for the hardmodem on a UltimateTV machine.
+
+		WTV_RS232DBG(config, m_suc_modem_uart);
+		m_suc_modem_uart->set_option_device_input_defaults("null_modem", DEVICE_INPUT_DEFAULTS_NAME(wtv_modem));
+		m_suc_modem_uart->serial_rx_handler().set(FUNC(solo_asic_device::irq_uart_w));
+	}
 
 	SOLO_ASIC_AUDIO(config, m_audio, 0, m_aud_clock, m_softmodem_enabled);
 	m_audio->int_enable_callback().set(FUNC(solo_asic_device::int_enable_aud_w));
@@ -322,8 +333,21 @@ void solo_asic_device::device_add_mconfig(machine_config &config)
 	SEJIN_KBD(config, m_irkbdc);
 	m_irkbdc->sample_fifo_trigger_callback().set(FUNC(solo_asic_device::irq_keyboard_w));
 
-	WTV_RS232DBG(config, m_debug_uart);
-	m_debug_uart->serial_rx_handler().set(FUNC(solo_asic_device::irq_uart_w));
+	if (!m_has_sucserial_hardmodem)
+	{
+		// Both the WebTV Smart Card and debug serial aren't usable when the sucserial hardmodem is being used (on the UltimateTV machine).
+
+		WTV_RS232DBG(config, m_debug_uart);
+		m_debug_uart->serial_rx_handler().set(FUNC(solo_asic_device::irq_uart_w));
+
+		// This is the WebTV Smart Card slot on the UTV. If not mounted it's the UART debug port.
+		// Non-UTV doesn't have a Smart Card here so it's always the UART debug port.
+		if (m_is_utv)
+		{
+			WTVSC(config, m_utv_sc);
+			m_utv_sc->mounted_callback().set(FUNC(solo_asic_device::utv_sc_mounted));
+		}
+	}
 
 	// On the UTV, this is used as the CA card.
 	// On Non-UTV boxes this is the WebTV Smart Card.
@@ -331,14 +355,6 @@ void solo_asic_device::device_add_mconfig(machine_config &config)
 	WTVSC(config, m_main_sc);
 	m_main_sc->set_internal_card(m_is_utv);
 	m_main_sc->mounted_callback().set(FUNC(solo_asic_device::main_sc_mounted));
-
-	// This is the WebTV Smart Card slot on the UTV. If not mounted it's the UART debug port.
-	// Non-UTV doesn't have a Smart Card here so it's always the UART debug port.
-	if (m_is_utv)
-	{
-		WTVSC(config, m_utv_sc);
-		m_utv_sc->mounted_callback().set(FUNC(solo_asic_device::utv_sc_mounted));
-	}
 
 	ECP_LPT(config, m_pport);
 	m_pport->set_solo_interface(true);
@@ -577,7 +593,7 @@ void solo_asic_device::modfw_hack_end()
 {
 	modfw_mode = false;
 
-	if (m_hardmodem_enabled && !solo_asic_device::is_webtvos())
+	if (m_has_rio_hardmodem && !solo_asic_device::is_webtvos())
 	{
 		// DLAB enabled, 8 data bits
 		m_modem_uart->ins8250_w(0x3, 0x83);
@@ -644,7 +660,7 @@ void solo_asic_device::reg_0004_w(uint32_t data)
 
 uint32_t solo_asic_device::reg_0008_r()
 {
-	if (do7e_hack && m_hardmodem_enabled)
+	if (do7e_hack && m_has_rio_hardmodem)
 	{
 		do7e_hack = false;
 
@@ -1125,7 +1141,7 @@ void solo_asic_device::reg_018c_w(uint32_t data)
 	solo_asic_device::set_rio_irq(data, CLEAR_LINE);
 
 	// Re-assert RIO interrupt if the modem UART device still hasn't cleared the interrupt pending state.
-	if (m_hardmodem_enabled && !modfw_mode && ((solo_asic_device::is_webtvos() && m_modem_uart->intrpt_r()) || solo_asic_device::get_wince_intrpt_r()))
+	if (m_has_rio_hardmodem && !modfw_mode && ((solo_asic_device::is_webtvos() && m_modem_uart->intrpt_r()) || solo_asic_device::get_wince_intrpt_r()))
 	{
 		solo_asic_device::set_rio_irq(BUS_INT_RIO_DEVICE0, ASSERT_LINE);
 	}
@@ -1645,7 +1661,11 @@ void solo_asic_device::reg_5010_w(uint32_t data)
 
 void solo_asic_device::reg_a000_w(offs_t offset, uint32_t data, uint32_t mem_mask)
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+	{
+		m_suc_modem_uart->serial_tx_byte_w(data & 0xff);
+	}
+	else if (m_gpu_sc_mode)
 	{
 		m_gpu_sc.write(utv_sc::REG_TX_DATA, data, mem_mask);
 		solo_asic_device::update_sucunit_irqs();
@@ -1658,7 +1678,9 @@ void solo_asic_device::reg_a000_w(offs_t offset, uint32_t data, uint32_t mem_mas
 
 uint32_t solo_asic_device::reg_a00c_r()
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return m_suc_modem_uart->serial_rx_buffcnt_r();
+	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_TX_COUNT);
 	else
 		return m_debug_uart->serial_rx_buffcnt_r();
@@ -1666,7 +1688,9 @@ uint32_t solo_asic_device::reg_a00c_r()
 
 uint32_t solo_asic_device::reg_a010_r()
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return m_suc_modem_uart->serial_tx_buffmax_r();
+	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_TX_CAPACITY);
 	else
 		return m_debug_uart->serial_tx_buffmax_r();
@@ -1676,7 +1700,12 @@ uint32_t solo_asic_device::reg_a040_r()
 {
 	if (!m_gpu_sc_mode)
 	{
-		return machine().side_effects_disabled() ? 0 : m_debug_uart->serial_rx_byte_r();
+		if (machine().side_effects_disabled())
+			return 0;
+		else if (m_has_sucserial_hardmodem)
+			return m_suc_modem_uart->serial_rx_byte_r();
+		else
+			return m_debug_uart->serial_rx_byte_r();
 	}
 	else
 	{
@@ -1690,7 +1719,9 @@ uint32_t solo_asic_device::reg_a040_r()
 
 uint32_t solo_asic_device::reg_a04c_r()
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return m_suc_modem_uart->serial_rx_buffcnt_r();
+	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_RX_COUNT);
 	else
 		return m_debug_uart->serial_rx_buffcnt_r();
@@ -1698,7 +1729,9 @@ uint32_t solo_asic_device::reg_a04c_r()
 
 uint32_t solo_asic_device::reg_a050_r()
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return m_suc_modem_uart->serial_rx_buffmax_r();
+	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_RX_CAPACITY);
 	else
 		return m_debug_uart->serial_rx_buffmax_r();
