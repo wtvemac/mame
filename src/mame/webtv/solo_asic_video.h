@@ -113,8 +113,8 @@ constexpr uint32_t GFX_WB_ENABLES   = (GFX_WB_SCREEN | GFX_WB_EVEN | GFX_WB_ODD)
 constexpr uint32_t GFX_WB_SIZE_MASK = 0x000003ff; // WBDLSIZE, WBSTRIDE and ACTIVELINES are 10-bit counts
 
 constexpr uint16_t GFX_TERMINATION_LINE     = 0x1ff;
-constexpr uint8_t  GFX_MAX_YMAPS            = 255;
-constexpr uint8_t  GFX_MAX_CELS             = 255;
+constexpr uint32_t GFX_MAX_YMAPS            = 4096;
+constexpr uint32_t GFX_MAX_CELS             = 4096;
 constexpr uint8_t  GFX_CODEBOOK_SIZE        = 16;      // internal VQ4 codebook, loaded by a LOADDATA_TYPE_CODEBOOK cel
 constexpr uint16_t GFX_VQ422_CODEBOOK_WORDS = 256 * 2; // VQ8_422 256 vectors, each two 4:2:2 words (a 2x2 texel block)
 
@@ -201,7 +201,7 @@ typedef struct gfx_ymap // 32 bits / 4 bytes
 {
 	uint32_t data[1];
 
-	uint8_t index;
+	uint32_t index;
 
 	uint16_t             line_cnt()   const {                       return ((data[0x0] >> 0x17) & 0x0001ff); } //  9 bits
 	int16_t              line_top()   const {                       return SIGNED10(data[0x0] >> 0x0d);      } // 10 bits
@@ -239,7 +239,7 @@ typedef struct gfx_cel // 384 bits / 48 bytes
 {
 	uint32_t data[12];
 
-	uint8_t index;
+	uint32_t index;
 
 	uint8_t              mode()                  const {          return ((data[0x0] >> 0x18) & 0x0000ff); } //  8 bits
 	bool                 islast()            const { return                (bool)((mode() >> 0x7) & 0x1); } //  1 bit

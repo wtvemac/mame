@@ -2060,8 +2060,9 @@ inline void solo_asic_video_device::gfxunit_draw_cel(gfx_ymap_t *ymap, gfx_cel_t
 {
 	cel->texdata_start();
 
-	int32_t y_top    = (int32_t)m_pot_draw_vstart + (((int32_t)m_pot_draw_vsize / 2) + ymap->line_top()) + cel->top_offset() + m_gfx_wb_yshift;
-	int32_t y_bottom = std::min((int32_t)(m_pot_draw_vstart + m_pot_draw_vsize), y_top + (ymap->line_cnt() - cel->bottom_offset()));
+	int32_t block_top = (int32_t)m_pot_draw_vstart + (((int32_t)m_pot_draw_vsize / 2) + ymap->line_top()) + m_gfx_wb_yshift;
+	int32_t y_top    = block_top + cel->top_offset();
+	int32_t y_bottom = std::min((int32_t)(m_pot_draw_vstart + m_pot_draw_vsize), block_top + ((int32_t)ymap->line_cnt() - cel->bottom_offset()));
 
 	if (y_top < (int32_t)m_pot_draw_vstart)
 	{
@@ -2151,7 +2152,7 @@ inline void solo_asic_video_device::gfxunit_draw_cels(bitmap_rgb32 &bitmap)
 	m_gfx_cels_base = m_gfx_cels_base_master;
 
 	uint32_t ymccnt = 0;
-	for (uint8_t ymidx = 0; ymidx < GFX_MAX_YMAPS; ymidx++)
+	for (uint32_t ymidx = 0; ymidx < GFX_MAX_YMAPS; ymidx++)
 	{
 		gfx_ymap_t ymap;
 		uint32_t ymap_ptr = (m_gfx_ymap_base + ymccnt) >> 0x2;
@@ -2205,7 +2206,7 @@ inline void solo_asic_video_device::gfxunit_draw_cels(bitmap_rgb32 &bitmap)
 			uint32_t cel_ptr = (m_gfx_cels_base >> 0x2) + (ymap.celblk_ptr() << 0x1);
 			int32_t cel_size = ymap.cel_size();
 
-			for (uint8_t clidx = 0; clidx < GFX_MAX_CELS; clidx++)
+			for (uint32_t clidx = 0; clidx < GFX_MAX_CELS; clidx++)
 			{
 				cel.index = clidx;
 
