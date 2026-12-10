@@ -213,6 +213,7 @@ class mdoc_chip_base : public device_t, public device_nvram_interface
 		uint32_t m_total_oob_size_bytes;
 		uint32_t m_total_size_bytes;
 		uint32_t m_addressable_pages;
+		uint32_t m_pages_per_block;
 		uint8_t  m_alias;
 
 		uint32_t  m_io_out_index;
@@ -362,6 +363,7 @@ class mdoc_collection : public device_t
 
 		enum mdoc_reg_t : uint16_t
 		{
+			MDOC_REG_CNTL                     = 0x1002,
 			MDOC_REG_FLOOR_SELECT             = 0x1003,
 			MDOC_REG_CDSN_DEVICE_SELECT       = 0x1005,
 			MDOC_REG_MILPLUS_DEVICE_SELECT    = 0x1008

@@ -141,6 +141,8 @@
 #include "emu.h"
 #include "mdoc.h"
 
+#include <algorithm>
+
 mdoc_chip_base::mdoc_chip_base(
 		const machine_config &mconfig,
 		device_type type,
@@ -167,6 +169,8 @@ mdoc_chip_base::mdoc_chip_base(
 void mdoc_chip_base::device_start()
 {
 	m_addressable_pages = (m_total_usr_size_bytes / m_page_usr_size_bytes);
+	// 16MB chip uses 32 pages per block. Confirmed via doc2Identify
+	m_pages_per_block = (m_chip_flash_dev_id == 0x73) ? 32 : 16;
 	m_total_oob_size_bytes = (m_addressable_pages * m_page_oob_size_bytes);
 	m_total_size_bytes = (m_total_usr_size_bytes + m_total_oob_size_bytes);
 
@@ -597,19 +601,10 @@ void mdoc_chip_base::write_spare_data(uint8_t data)
 
 void mdoc_chip_base::erase_selected_data()
 {
-	uint32_t page_index = mdoc_chip_base::get_data_offset();
+	uint32_t first_page = (mdoc_chip_base::get_data_offset() & (m_addressable_pages - 1)) & ~(m_pages_per_block - 1);
 
-	uint32_t usr_offset = (page_index * m_page_usr_size_bytes);
-	for (int usr_idx = 0; usr_idx < m_page_usr_size_bytes; usr_idx++)
-	{
-		m_data_usr[(usr_offset + usr_idx)] = 0xff;
-	}
-
-	uint32_t oob_offset = (page_index * m_page_oob_size_bytes);
-	for (int oob_idx = 0; oob_idx < m_page_oob_size_bytes; oob_idx++)
-	{
-		m_data_oob[(oob_offset + oob_idx)] = 0xff;
-	}
+	std::fill_n(&m_data_usr[first_page * m_page_usr_size_bytes], m_pages_per_block * m_page_usr_size_bytes, 0xff);
+	std::fill_n(&m_data_oob[first_page * m_page_oob_size_bytes], m_pages_per_block * m_page_oob_size_bytes, 0xff);
 }
 
 void mdoc_chip_base::set_cdsn_ctrl(uint32_t data)
@@ -865,6 +860,17 @@ void mdoc_collection::write32(offs_t offset, uint32_t data)
 	// Convert to map()?
 	switch (offset)
 	{
+		case mdoc_reg_t::MDOC_REG_CNTL:
+		{
+			m_selected_floor = 0x0;
+			for (auto &chip : m_chip)
+			{
+				if (chip)
+					chip->write32(offset, data);
+			}
+			break;
+		}
+
 		case mdoc_reg_t::MDOC_REG_FLOOR_SELECT:
 			m_selected_floor = (data & 0xff) & (mdoc_collection::MAX_FLOORS - 1);
 			m_selected_chip = 0x0;
