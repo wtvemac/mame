@@ -495,6 +495,10 @@ void sdl_osd_interface::process_events()
 		// handle UI events
 		switch (event.type)
 		{
+			case SDL_EVENT_QUIT:
+				machine().schedule_exit();
+				break;
+
 			case SDL_EVENT_WINDOW_SHOWN:
 			case SDL_EVENT_WINDOW_HIDDEN:
 			case SDL_EVENT_WINDOW_EXPOSED:

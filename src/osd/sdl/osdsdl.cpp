@@ -491,6 +491,10 @@ void sdl_osd_interface::process_events()
 			process_window_event(event);
 			break;
 
+		case SDL_QUIT:
+			machine().schedule_exit();
+			break;
+
 		case SDL_KEYDOWN:
 			{
 				auto const window = focus_window(event.key);
