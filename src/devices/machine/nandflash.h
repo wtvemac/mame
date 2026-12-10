@@ -24,6 +24,8 @@ public:
 
 	auto rnb_wr_callback() { return m_write_rnb.bind(); }
 
+	void set_nvram_save(bool enabled) { m_nvram_save = enabled; }
+
 	// Initial contents supplied by a removable image, before NVRAM is loaded.
 	void set_rom(const uint8_t *data, uint32_t size) { m_rom = data; m_rom_size = size; }
 
@@ -64,6 +66,8 @@ protected:
 	};
 
 	nand_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
+
+	virtual bool nvram_can_write() const override { return m_nvram_save; }
 
 	// device_t implementation
 	virtual void device_start() override ATTR_COLD;
@@ -118,6 +122,8 @@ protected:
 	attotime m_busy_until;     // time when busy period ends (attotime::never = not busy)
 
 	devcb_write_line m_write_rnb;
+
+	bool m_nvram_save = true;
 };
 
 class samsung_k9f5608u0d_device : public nand_device

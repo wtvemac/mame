@@ -10,6 +10,7 @@
 #include "cpu/mips/mips3.h"
 #include "machine/ds2401.h"
 #include "machine/intelfsh.h"
+#include "machine/nandflash.h"
 #include "bus/ata/ataintf.h"
 #include "mdoc.h"
 #include "solo_asic.h"
@@ -121,6 +122,8 @@ public:
 		m_bank1_flash0(*this, "bank1_flash0"), // labeled U0503, contains upper bits
 		m_bank1_flash1(*this, "bank1_flash1"), // labeled U0504, contains lower bits
 		m_mdoc(*this, "mdoc"),
+		m_naked_nand(*this, "naked_flash0"),
+		m_flashdisk_cfg(*this, "flashdisk_cfg"),
 		m_ata(*this, "ata"),
 		m_hanasic(*this, "han"),
 		m_pcihost(*this, "pci:host"),
@@ -174,6 +177,8 @@ private:
 	optional_device<intelfsh16_device> m_bank1_flash1;
 
 	optional_device<mdoc_collection> m_mdoc;
+	optional_device<nand_device> m_naked_nand;
+	optional_ioport m_flashdisk_cfg;
 
 	optional_device<ata_interface_device> m_ata;
 
@@ -200,6 +205,7 @@ private:
 	webtv2_state::mem_size_t m_ram_size = webtv2_state::MEM_8MB;
 	webtv2_state::mem_size_t m_rom_size = webtv2_state::MEM_2MB;
 	webtv2_state::mem_size_t m_flash_size = webtv2_state::MEM_0MB;
+	uint32_t m_chip_id = 0x00000000;
 	uint32_t m_device_config = webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN | webtv2_state::WEBTV_PORT;
 
  	uint32_t m_reset_count;
@@ -276,6 +282,10 @@ private:
 
 	void wld_addrmap(address_map &map);
 
+	void install_flashdisk();
+	uint32_t naked_nand_r(offs_t offset);
+	void naked_nand_w(offs_t offset, uint32_t data);
+
 	void bank0_flash_w(offs_t offset, uint32_t data);
 	uint32_t bank0_flash_r(offs_t offset);
 	void bank1_flash_w(offs_t offset, uint32_t data);
@@ -299,6 +309,7 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	m_ram_size = ram_size;
 	m_rom_size = rom_size;
 	m_flash_size = webtv2_state::MEM_0MB;
+	m_chip_id = chip_id;
 	m_device_config = device_config;
 
 	bool is_utv = ((m_device_config & webtv2_state::DTV01_SAT_TUNER) != 0x00 || (m_device_config & webtv2_state::DTV02_SAT_TUNER) != 0x00);
@@ -403,9 +414,14 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 
 	if (m_device_config & webtv2_state::FLASHDISK)
 	{
+		// DOC2000-style chip
 		MDOC_COLLECTION(config, m_mdoc, 0, [](mdoc_collection &mdoc, machine_config &dconfig) {
 			mdoc.add_chip(dconfig, 0, 0, MD2810_D08);
 		});
+
+		// Naked NAND style chip
+		TOSHIBA_TC58V64BFT(config, m_naked_nand);
+		m_naked_nand->rnb_wr_callback().set(m_soloasic, FUNC(solo_asic_device::nand_rb_w));
 	}
 
 	if (m_device_config & webtv2_state::DTV01_SAT_TUNER)
@@ -536,9 +552,6 @@ void webtv2_state::base_addrmap(address_map &map)
 		// There's another internal SOLO IDE controller @ 0x1d400000 with RIO device 2 interrupts.
 		// If you want to define another IDE drive you can use a custom addrmap for the device.
 	}
-
-	if (m_device_config & webtv2_state::FLASHDISK)
-		map(0x1ec00000, 0x1ec07fff).rw(m_mdoc, FUNC(mdoc_collection::read32), FUNC(mdoc_collection::write32));
 
 	if ((m_device_config & webtv2_state::HWMODEM) && !(m_device_config & (webtv2_state::DTV01_SAT_TUNER | webtv2_state::DTV02_SAT_TUNER)))
 		map(0x1e000000, 0x1e00001f).m(m_soloasic, FUNC(solo_asic_device::hardware_modem_map));
@@ -860,6 +873,8 @@ void webtv2_state::machine_reset()
 {
 	m_reset_count++;
 
+	install_flashdisk();
+
 	if (m_utv_wince_scan)
 		utv_wait_reset();
 
@@ -875,6 +890,60 @@ void webtv2_state::machine_reset()
 			popmessage("NOTE: Press F1 to power on once the power LED stops blinking.\nAlso, your Philips Magnavox SSID may cause connection issues. Try enabling audible dialing or connecting from the minibrowser if you have issues.");
 		else
 			popmessage("NOTE: Press F1 to power on once the power LED stops blinking.");
+	}
+}
+
+void webtv2_state::install_flashdisk()
+{
+	if (m_device_config & webtv2_state::FLASHDISK)
+	{
+		address_space &space = m_maincpu->space(AS_PROGRAM);
+
+		// SPOT version 8 == dinky chip in the BPS
+		const bool spotver8 = ((m_chip_id >> 24) == 0x05) && (((m_chip_id >> 20) & 0xf) == 0x0);
+		const bool use_naked_nand = m_flashdisk_cfg.read_safe(0) & 0x01;
+
+		const offs_t rio_doc2k_base = 0x1ec00000;
+		const offs_t rio_doc2k_size = 0x00008000;
+		space.unmap_readwrite(rio_doc2k_base, rio_doc2k_base + (rio_doc2k_size - 1));
+		m_mdoc->set_nvram_save(!use_naked_nand);
+
+		// NOTE: if SPOT version == 8 it sets a gUsingDinkyNakedNAND global value inside flRegisterComponents->flRegisterDOCSOC since the RIO base is different.
+		const offs_t rio_nnand_base = spotver8 ? 0x1f400000 : 0x1ec00000;
+		const offs_t rio_nnand_size = 0x00000020;
+		space.unmap_readwrite(rio_nnand_base, rio_nnand_base + (rio_nnand_size - 1));
+		m_naked_nand->set_nvram_save(use_naked_nand);
+
+		if (use_naked_nand)
+			space.install_readwrite_handler(rio_nnand_base, rio_nnand_base + (rio_nnand_size - 1), read32sm_delegate(*this, FUNC(webtv2_state::naked_nand_r)), write32sm_delegate(*this, FUNC(webtv2_state::naked_nand_w)));
+		else
+			space.install_readwrite_handler(rio_doc2k_base, rio_doc2k_base + (rio_doc2k_size - 1), read32sm_delegate(*m_mdoc, FUNC(mdoc_collection::read32)), write32sm_delegate(*m_mdoc, FUNC(mdoc_collection::write32)));
+	}
+}
+
+uint32_t webtv2_state::naked_nand_r(offs_t offset)
+{
+	return m_naked_nand->data_r();
+}
+
+void webtv2_state::naked_nand_w(offs_t offset, uint32_t data)
+{
+	switch (offset & 0x3)
+	{
+		case 0x0:
+			m_naked_nand->data_w(data & 0xff);
+			break;
+
+		case 0x1:
+			m_naked_nand->address_w(data & 0xff);
+			break;
+
+		case 0x2:
+			m_naked_nand->command_w(data & 0xff);
+			break;
+
+		default:
+			break;
 	}
 }
 
@@ -1333,6 +1402,13 @@ ROM_START(wtv2npl)
 
 ROM_END
 
+static INPUT_PORTS_START(flashdisk_defcfg)
+	PORT_START("flashdisk_cfg")
+	PORT_CONFNAME(0x01, 0x00, "Flash Disk")
+	PORT_CONFSETTING(   0x00, "M-Systems DiskOnChip (MD2810-D08)")
+	PORT_CONFSETTING(   0x01, "Naked NAND (Toshiba TC58V64)")
+INPUT_PORTS_END
+
 ////////////////////////////////////////////
 ////////////////////////////////////////////
 ////////////////////////////////////////////
@@ -1363,6 +1439,17 @@ ROM_START(wtv2ncl)
 	ROMX_LOAD("dbugrom.o", 0x000000, 0x200000, NO_DUMP, ROM_BIOS(1))
 
 ROM_END
+
+
+static INPUT_PORTS_START(flashdisk_nndcfg)
+	PORT_INCLUDE(flashdisk_defcfg)
+	PORT_MODIFY("flashdisk_cfg")
+	PORT_CONFNAME(0x01, 0x01, "Flash Disk")
+	PORT_CONFSETTING(   0x00, "M-Systems DiskOnChip (MD2810-D08)")
+	PORT_CONFSETTING(   0x01, "Naked NAND (Toshiba TC58V64)")
+INPUT_PORTS_END
+
+
 
 ////////////////////////////////////////////
 ////////////////////////////////////////////
@@ -1472,21 +1559,23 @@ ROM_END
 ////////////////////////////////////////////
 ////////////////////////////////////////////
 
-//   YEAR  NAME      PARENT  COMPAT  MACHINE         INPUT CLASS         INIT       COMPANY    FULLNAME                                                                                 FLAGS
-CONS(1997, wtv2lc2,       0,      0, webtv2_lc2,     0,    webtv2_state, base_init, "WebTV",   "WebTV 2: Plus | Sony INT-W200 / Philips MAT972 / Mitsubishi WB-2000 / Samsung SIS-100", MACHINE_UNOFFICIAL)
+
+
+//   YEAR  NAME      PARENT  COMPAT  MACHINE         INPUT             CLASS         INIT       COMPANY    FULLNAME                                                                                 FLAGS
+CONS(1997, wtv2lc2,       0,      0, webtv2_lc2,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Plus | Sony INT-W200 / Philips MAT972 / Mitsubishi WB-2000 / Samsung SIS-100", MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2lc2
-CONS(1997, wtv2jpp,       0,      0, webtv2_jpp,     0,    webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Plus | Sony INT-WJ300 / Panasonic TU-WE100",                             MACHINE_UNOFFICIAL)
+CONS(1997, wtv2jpp,       0,      0, webtv2_jpp,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Plus | Sony INT-WJ300 / Panasonic TU-WE100",                             MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2jpp
-CONS(1997, wtv2jpc,       0,      0, webtv2_jpc,     0,    webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Classic | Sony INT-WJ200 / Fujitsu F993000",                             MACHINE_UNOFFICIAL)
+CONS(1997, wtv2jpc,       0,      0, webtv2_jpc,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Classic | Sony INT-WJ200 / Fujitsu F993000",                             MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2jpc
-CONS(1998, wtv2drb,       0,      0, webtv2_derby,   0,    webtv2_state, base_init, "WebTV",   "WebTV 2: Derby | Sony INT-W200 'CND'",                                                  MACHINE_UNOFFICIAL)
-CONS(1998, wtv2wld,       0,      0, webtv2_wld,     0,    webtv2_state, base_init, "Philips", "WebTV 2: Philips WLD100 Italian Prototype",                                             MACHINE_UNOFFICIAL)
-CONS(1999, wtv2npl,       0,      0, webtv2_newplus, 0,    webtv2_state, base_init, "WebTV",   "WebTV 2: New Plus | Sony INT-W250 / Philips MAT976 / RCA RW2110",                       MACHINE_UNOFFICIAL)
+CONS(1998, wtv2drb,       0,      0, webtv2_derby,   0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Derby | Sony INT-W200 'CND'",                                                  MACHINE_UNOFFICIAL)
+CONS(1998, wtv2wld,       0,      0, webtv2_wld,     0,                webtv2_state, base_init, "Philips", "WebTV 2: Philips WLD100 Italian Prototype",                                             MACHINE_UNOFFICIAL)
+CONS(1999, wtv2npl,       0,      0, webtv2_newplus, flashdisk_defcfg, webtv2_state, base_init, "WebTV",   "WebTV 2: New Plus | Sony INT-W250 / Philips MAT976 / RCA RW2110",                       MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2npl
-CONS(1999, wtv2ncl,       0,      0, webtv2_newclsc, 0,    webtv2_state, base_init, "WebTV",   "WebTV 2: BPS | Sony INT-W150 / Philips MAT965 / RCA RW2100",                            MACHINE_UNOFFICIAL)
+CONS(1999, wtv2ncl,       0,      0, webtv2_newclsc, flashdisk_nndcfg, webtv2_state, base_init, "WebTV",   "WebTV 2: BPS | Sony INT-W150 / Philips MAT965 / RCA RW2100",                            MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2ncl
-CONS(1999, wtv2esr,       0,      0, webtv2_estar,   0,    webtv2_state, base_init, "WebTV",   "WebTV 2: Echostar | DishPlayer 7100 / DishPlayer 7200",                                 MACHINE_UNOFFICIAL)
+CONS(1999, wtv2esr,       0,      0, webtv2_estar,   0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Echostar | DishPlayer 7100 / DishPlayer 7200",                                 MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2esr
-CONS(2000, wtv2utv,       0,      0, webtv2_utv,     0,    webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV | Sony SAT-W60 / RCA DWD490RE / RCA DWD495RG",                      MACHINE_UNOFFICIAL)
-CONS(2002, wtv2uvd,       0,      0, webtv2_utvdev1, 0,    webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV 2002 Prototype Box",                                                MACHINE_UNOFFICIAL)
+CONS(2000, wtv2utv,       0,      0, webtv2_utv,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV | Sony SAT-W60 / RCA DWD490RE / RCA DWD495RG",                      MACHINE_UNOFFICIAL)
+CONS(2002, wtv2uvd,       0,      0, webtv2_utvdev1, 0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV 2002 Prototype Box",                                                MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2utv

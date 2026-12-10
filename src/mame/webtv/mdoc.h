@@ -74,6 +74,8 @@ class mdoc_chip_base : public device_t, public device_nvram_interface
 		uint32_t read32(offs_t offset);
 		void write32(offs_t offset, uint32_t data);
 
+		void set_nvram_save(bool enabled) { m_nvram_save = enabled; }
+
 	private:
 
 		enum mdoc_reg_t : uint16_t
@@ -224,6 +226,8 @@ class mdoc_chip_base : public device_t, public device_nvram_interface
 		uint8_t  m_ecc_config;
 		uint8_t  m_ecc_stat;
 
+		bool m_nvram_save = true;
+
 		void reset_state();
 		uint32_t read_selected_data(bool final_read);
 		uint32_t get_data_offset();
@@ -263,6 +267,7 @@ class mdoc_chip_base : public device_t, public device_nvram_interface
 		virtual void nvram_default() override;
 		virtual bool nvram_read(util::read_stream &file) override;
 		virtual bool nvram_write(util::write_stream &file) override;
+		virtual bool nvram_can_write() const override { return m_nvram_save; }
 
 };
 
@@ -347,6 +352,8 @@ class mdoc_collection : public device_t
 
 		uint32_t read32(offs_t offset);
 		void write32(offs_t offset, uint32_t data);
+
+		void set_nvram_save(bool enabled);
 
 	private:
 

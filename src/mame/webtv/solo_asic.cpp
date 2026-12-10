@@ -395,6 +395,7 @@ void solo_asic_device::device_start()
 	save_item(NAME(m_busdev_intstat));
 	save_item(NAME(m_busrio_intenable));
 	save_item(NAME(m_busrio_intstat));
+	save_item(NAME(m_nand_busy));
 	save_item(NAME(m_bustim_intenable));
 	save_item(NAME(m_bustim_intstat));
 	save_item(NAME(m_errenable));
@@ -496,6 +497,7 @@ void solo_asic_device::device_reset()
 	m_busdev_intstat = 0x0;
 	m_busrio_intenable = 0x0;
 	m_busrio_intstat = 0x0;
+	m_nand_busy = false;
 	m_bustim_intenable = 0x0;
 	m_bustim_intstat = 0x0;
 	
@@ -1144,6 +1146,15 @@ void solo_asic_device::reg_018c_w(uint32_t data)
 	if (m_has_rio_hardmodem && !modfw_mode && ((solo_asic_device::is_webtvos() && m_modem_uart->intrpt_r()) || solo_asic_device::get_wince_intrpt_r()))
 	{
 		solo_asic_device::set_rio_irq(BUS_INT_RIO_DEVICE0, ASSERT_LINE);
+	}
+
+	if (data & BUS_INT_RIO_DEVICE2)
+	{
+		if (!(m_busrio_intenable & BUS_INT_RIO_DEVICE2))
+			m_busrio_intstat &= ~BUS_INT_RIO_DEVICE2;
+
+		if (m_nand_busy)
+			solo_asic_device::nand_rb_w(0);
 	}
 }
 
@@ -2845,6 +2856,19 @@ void solo_asic_device::irq_ide1_w(int state)
 void solo_asic_device::irq_ide2_w(int state)
 {
 	solo_asic_device::set_rio_irq(BUS_INT_RIO_DEVICE2, state);
+}
+
+void solo_asic_device::nand_rb_w(int state)
+{
+	m_nand_busy = !state;
+
+	if (m_nand_busy)
+	{
+		if (m_busrio_intenable & BUS_INT_RIO_DEVICE2)
+			solo_asic_device::set_rio_irq(BUS_INT_RIO_DEVICE2, ASSERT_LINE);
+		else
+			m_busrio_intstat |= BUS_INT_RIO_DEVICE2;
+	}
 }
 
 void solo_asic_device::dmarq_ide1_w(int state)

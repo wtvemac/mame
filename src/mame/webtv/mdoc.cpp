@@ -886,6 +886,15 @@ void mdoc_collection::write32(offs_t offset, uint32_t data)
 	}
 }
 
+void mdoc_collection::set_nvram_save(bool enabled)
+{
+	for (auto &chip : m_chip)
+	{
+		if (chip)
+			chip->set_nvram_save(enabled);
+	}
+}
+
 uint8_t mdoc_collection::get_device_index(uint8_t floor_index, uint8_t chip_index)
 {
 	return ((floor_index * mdoc_collection::MAX_CHIPS_PER_FLOOR) + chip_index);

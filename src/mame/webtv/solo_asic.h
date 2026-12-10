@@ -158,6 +158,7 @@ public:
 
 	void irq_ide1_w(int state);
 	void irq_ide2_w(int state);
+	void nand_rb_w(int state);
 	int ca_card_present() { return m_is_utv && !m_main_sc->mounted() && m_sc0.m_present; }
 	void dmarq_ide1_w(int state);
 
@@ -208,6 +209,7 @@ protected:
 	uint32_t m_busdev_intstat;
 	uint32_t m_busrio_intenable;
 	uint32_t m_busrio_intstat;
+	bool m_nand_busy;
 	uint32_t m_bustim_intenable;
 	uint32_t m_bustim_intstat;
 
