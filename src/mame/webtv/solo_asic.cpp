@@ -456,7 +456,9 @@ void solo_asic_device::device_reset()
 		}
 	}
 
-	m_sc0.reset(false);
+	// The development box I have (board 9) reads the CA card as a JAX-based (Java) Smart Card
+	const bool using_jax_smartcard = (m_is_utv && (m_chip_id >> 24) == 0x09 && (m_sys_config & 0x7000) == 0x7000);
+	m_sc0.reset(false, using_jax_smartcard);
 	solo_asic_device::update_sc0_card();
 	m_gpu_sc.reset(false);
 	m_gpu_sc_mode = false;

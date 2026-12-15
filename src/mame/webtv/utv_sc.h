@@ -79,6 +79,7 @@ public:
 	uint32_t m_irq_enabled = 0;
 	uint32_t m_gpio_outputs = 0;
 	bool m_present = false;
+	bool m_is_jax_smartcard = false;
 
 	void set_card(wtvsc_device *card)
 	{
@@ -98,11 +99,12 @@ public:
 			m_card->start();
 	}
 
-	void reset(bool present)
+	void reset(bool present, bool is_jax_smartcard = false)
 	{
 		auto *card = m_card;
 		*this = utv_sc{};
 		m_card = card;
+		m_is_jax_smartcard = is_jax_smartcard;
 
 		if (m_card)
 			m_card->clear();
@@ -158,7 +160,10 @@ public:
 
 	bool rx_enabled() const
 	{
-		return (m_regs[REG_RX_ENABLE >> REGISTER_SHIFT] & RX_ENABLE) && (m_regs[REG_RX_CONTROL >> REGISTER_SHIFT] & RX_ENABLE);
+		if (m_regs[REG_RX_ENABLE >> REGISTER_SHIFT] & RX_ENABLE)
+			return (m_is_jax_smartcard || (m_regs[REG_RX_CONTROL >> REGISTER_SHIFT] & RX_ENABLE));
+		else
+			return false;
 	}
 
 	bool receive(uint8_t data)
