@@ -202,7 +202,7 @@ void solo_asic_device::suc_unit_map(address_map &map)
 	map(0x204, 0x207).r(FUNC(solo_asic_device::reg_a204_r));                                      // SUCGPU_ISR_R
 	map(0x208, 0x20b).rw(FUNC(solo_asic_device::reg_a208_r), FUNC(solo_asic_device::reg_a208_w)); // SUCGPU_IER_S
 	map(0x20c, 0x20f).rw(FUNC(solo_asic_device::reg_a20c_r), FUNC(solo_asic_device::reg_a20c_w)); // SUCGPU_IER_C
-	map(0x210, 0x213).w(FUNC(solo_asic_device::reg_a210_w));                                      // SUCGPU_IER
+	map(0x210, 0x213).rw(FUNC(solo_asic_device::reg_a210_r), FUNC(solo_asic_device::reg_a210_w)); // SUCGPU_IER
 	map(0x2b0, 0x2b3).w(FUNC(solo_asic_device::reg_a2b0_w));                                      // SUCGPU_GPIOVAL_S
 	map(0x2b4, 0x2b7).w(FUNC(solo_asic_device::reg_a2b4_w));                                      // SUCGPU_GPIOVAL_C
 	map(0x2b8, 0x2bb).rw(FUNC(solo_asic_device::reg_a2b8_r), FUNC(solo_asic_device::reg_a2b8_w)); // SUCGPU_GPIOVAL
@@ -320,6 +320,7 @@ void solo_asic_device::device_add_mconfig(machine_config &config)
 		WTV_RS232DBG(config, m_suc_modem_uart);
 		m_suc_modem_uart->set_option_device_input_defaults("null_modem", DEVICE_INPUT_DEFAULTS_NAME(wtv_modem));
 		m_suc_modem_uart->serial_rx_handler().set(FUNC(solo_asic_device::irq_uart_w));
+		m_suc_modem_uart->serial_tx_empty_handler().set(FUNC(solo_asic_device::irq_uart_w));
 	}
 
 	SOLO_ASIC_AUDIO(config, m_audio, 0, m_aud_clock, m_softmodem_enabled);
@@ -393,6 +394,7 @@ void solo_asic_device::device_start()
 	save_item(NAME(m_busgpio_intpol));
 	save_item(NAME(m_busdev_intenable));
 	save_item(NAME(m_busdev_intstat));
+	save_item(NAME(m_sucgpu_ier));
 	save_item(NAME(m_busrio_intenable));
 	save_item(NAME(m_busrio_intstat));
 	save_item(NAME(m_nand_busy));
@@ -466,7 +468,7 @@ void solo_asic_device::device_reset()
 	solo_asic_device::update_sc_timer();
 
 	if (m_softmodem_enabled && m_is_utv)
-		utv_line_voltage_timer->adjust(attotime::from_usec(UTV_LINE_VOLTAGE_CHECKER_USEC), 0, attotime::from_usec(UTV_LINE_VOLTAGE_CHECKER_USEC));
+		utv_line_voltage_timer->adjust(attotime::from_usec(UTV_RING_DET_CHECKER_USEC), 0, attotime::from_usec(UTV_RING_DET_CHECKER_USEC));
 
 	m_memcntl = 0b11;
 	m_memrefcnt = 0x0400;
@@ -492,6 +494,7 @@ void solo_asic_device::device_reset()
 	m_bus_intenable = 0x0;
 	m_bus_intstat = 0x0;
 	do7e_hack = false;
+	m_sucgpu_ier = 0x0;
 	m_busgpio_intenable = 0x0;
 	m_busgpio_intstat = 0x0;
 	m_busgpio_intpol = 0x0;
@@ -1521,7 +1524,7 @@ void solo_asic_device::reg_4014_w(uint32_t data)
 	{
 		if(m_is_utv)
 		{
-			if (data & GPIO_UTV_SOFTMODEM_LINE_CHECK)
+			if (data & GPIO_SOFTMODEM_HOOKSW)
 				m_softmodem_uart->set_on_hook();
 		}
 		else
@@ -1547,7 +1550,7 @@ void solo_asic_device::reg_4114_w(uint32_t data)
 	{
 		if(m_is_utv)
 		{
-			if (data & GPIO_UTV_SOFTMODEM_LINE_CHECK)
+			if (data & GPIO_SOFTMODEM_HOOKSW)
 				m_softmodem_uart->set_off_hook();
 		}
 		else
@@ -1679,6 +1682,7 @@ void solo_asic_device::reg_a000_w(offs_t offset, uint32_t data, uint32_t mem_mas
 	if (m_has_sucserial_hardmodem)
 	{
 		m_suc_modem_uart->serial_tx_byte_w(data & 0xff);
+		solo_asic_device::update_sucunit_irqs();
 	}
 	else if (m_gpu_sc_mode)
 	{
@@ -1694,17 +1698,17 @@ void solo_asic_device::reg_a000_w(offs_t offset, uint32_t data, uint32_t mem_mas
 uint32_t solo_asic_device::reg_a00c_r()
 {
 	if (m_has_sucserial_hardmodem)
-		return m_suc_modem_uart->serial_rx_buffcnt_r();
+		return std::min<uint32_t>(m_suc_modem_uart->serial_tx_buffcnt_r(), SUC_HARDMODEM_FIFO_DEPTH);
 	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_TX_COUNT);
 	else
-		return m_debug_uart->serial_rx_buffcnt_r();
+		return m_debug_uart->serial_tx_buffcnt_r();
 }
 
 uint32_t solo_asic_device::reg_a010_r()
 {
 	if (m_has_sucserial_hardmodem)
-		return m_suc_modem_uart->serial_tx_buffmax_r();
+		return SUC_HARDMODEM_FIFO_DEPTH;
 	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_TX_CAPACITY);
 	else
@@ -1713,14 +1717,24 @@ uint32_t solo_asic_device::reg_a010_r()
 
 uint32_t solo_asic_device::reg_a040_r()
 {
-	if (!m_gpu_sc_mode)
+	if (!m_gpu_sc_mode || m_has_sucserial_hardmodem)
 	{
 		if (machine().side_effects_disabled())
+		{
 			return 0;
+		}
 		else if (m_has_sucserial_hardmodem)
-			return m_suc_modem_uart->serial_rx_byte_r();
+		{
+			const uint32_t data = m_suc_modem_uart->serial_rx_byte_r();
+
+			solo_asic_device::update_sucunit_irqs();
+
+			return data;
+		}
 		else
+		{
 			return m_debug_uart->serial_rx_byte_r();
+		}
 	}
 	else
 	{
@@ -1873,7 +1887,9 @@ void solo_asic_device::reg_a188_w(offs_t offset, uint32_t data, uint32_t mem_mas
 
 uint32_t solo_asic_device::reg_a200_r()
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return solo_asic_device::sucserial_hardmodem_isr() & m_sucgpu_ier;
+	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_IRQ_MASKED);
 	else
 		return 0;
@@ -1890,7 +1906,9 @@ void solo_asic_device::reg_a200_w(offs_t offset, uint32_t data, uint32_t mem_mas
 
 uint32_t solo_asic_device::reg_a204_r()
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return solo_asic_device::sucserial_hardmodem_isr();
+	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_IRQ_RAW);
 	else
 		return 0;
@@ -1898,7 +1916,9 @@ uint32_t solo_asic_device::reg_a204_r()
 
 uint32_t solo_asic_device::reg_a208_r()
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return m_sucgpu_ier;
+	else if (m_gpu_sc_mode)
 		return m_gpu_sc.read(utv_sc::REG_IRQ_ENABLE);
 	else
 		return 0;
@@ -1906,7 +1926,12 @@ uint32_t solo_asic_device::reg_a208_r()
 
 void solo_asic_device::reg_a208_w(offs_t offset, uint32_t data, uint32_t mem_mask)
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+	{
+		m_sucgpu_ier |= (data & mem_mask);
+		solo_asic_device::update_sucunit_irqs();
+	}
+	else if (m_gpu_sc_mode)
 	{
 		m_gpu_sc.write(utv_sc::REG_IRQ_ENABLE, data, mem_mask);
 		solo_asic_device::update_sucunit_irqs();
@@ -1915,7 +1940,9 @@ void solo_asic_device::reg_a208_w(offs_t offset, uint32_t data, uint32_t mem_mas
 
 uint32_t solo_asic_device::reg_a20c_r()
 {
-	if (!m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		return m_sucgpu_ier;
+	else if (!m_gpu_sc_mode)
 		return 0;
 	else
 		return m_gpu_sc.read(utv_sc::REG_IRQ_DISABLE);
@@ -1923,16 +1950,36 @@ uint32_t solo_asic_device::reg_a20c_r()
 
 void solo_asic_device::reg_a20c_w(offs_t offset, uint32_t data, uint32_t mem_mask)
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+	{
+		m_sucgpu_ier &= ~(data & mem_mask);
+		solo_asic_device::update_sucunit_irqs();
+	}
+	else if (m_gpu_sc_mode)
 	{
 		m_gpu_sc.write(utv_sc::REG_IRQ_DISABLE, data, mem_mask);
 		solo_asic_device::update_sucunit_irqs();
 	}
 }
 
+uint32_t solo_asic_device::reg_a210_r()
+{
+	if (m_has_sucserial_hardmodem)
+		return m_sucgpu_ier;
+	else if (m_gpu_sc_mode)
+		return m_gpu_sc.read(utv_sc::REG_IRQ_ENABLE);
+	else
+		return 0;
+}
+
 void solo_asic_device::reg_a210_w(offs_t offset, uint32_t data, uint32_t mem_mask)
 {
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+	{
+		m_sucgpu_ier = (m_sucgpu_ier & ~mem_mask) | (data & mem_mask);
+		solo_asic_device::update_sucunit_irqs();
+	}
+	else if (m_gpu_sc_mode)
 	{
 		m_gpu_sc.write(utv_sc::REG_IRQ_ACK, data, mem_mask);
 		solo_asic_device::update_sucunit_irqs();
@@ -2222,8 +2269,23 @@ void solo_asic_device::update_sucunit_irqs()
 {
 	solo_asic_device::irq_smc_w(m_sc0.have_irq_pending() ? ASSERT_LINE : CLEAR_LINE);
 
-	if (m_gpu_sc_mode)
+	if (m_has_sucserial_hardmodem)
+		solo_asic_device::set_dev_irq(BUS_INT_DEV_UART, (solo_asic_device::sucserial_hardmodem_isr() & m_sucgpu_ier) ? ASSERT_LINE : CLEAR_LINE);
+	else if (m_gpu_sc_mode)
 		solo_asic_device::set_dev_irq(BUS_INT_DEV_UART, m_gpu_sc.have_irq_pending() ? ASSERT_LINE : CLEAR_LINE);
+}
+
+uint32_t solo_asic_device::sucserial_hardmodem_isr()
+{
+	uint32_t isr = 0;
+
+	if (m_suc_modem_uart->serial_rx_buffcnt_r() != 0)
+		isr |= SUC_UART_IRQ_RX_TRIGGER;
+
+	if (m_suc_modem_uart->serial_tx_buffcnt_r() == 0)
+		isr |= SUC_UART_IRQ_TX_EMPTY;
+
+	return isr;
 }
 
 // UTV dmaUnit
@@ -2774,8 +2836,8 @@ TIMER_CALLBACK_MEMBER(solo_asic_device::flush_modem_buffer)
 
 TIMER_CALLBACK_MEMBER(solo_asic_device::utv_line_voltage_checker)
 {
-	m_dev_gpio_in ^= GPIO_UTV_SOFTMODEM_HAS_LINE_VOLTAGE;
-	solo_asic_device::set_gpio_irq(GPIO_UTV_SOFTMODEM_HAS_LINE_VOLTAGE, ASSERT_LINE);
+	m_dev_gpio_in ^= GPIO_SOFTMODEM_RING_DET;
+	solo_asic_device::set_gpio_irq(GPIO_SOFTMODEM_RING_DET, ASSERT_LINE);
 }
 
 TIMER_CALLBACK_MEMBER(solo_asic_device::sc_tick)
@@ -2839,8 +2901,10 @@ void solo_asic_device::irq_modem_w(int state)
 
 void solo_asic_device::irq_uart_w(int state)
 {
+	if (m_has_sucserial_hardmodem)
+		solo_asic_device::update_sucunit_irqs();
 	// The UART debug port isn't connected while SUCGPU is a -bitb Smart Card
-	if (!m_gpu_sc_mode)
+	else if (!m_gpu_sc_mode)
 		solo_asic_device::set_dev_irq(BUS_INT_DEV_UART, state);
 }
 

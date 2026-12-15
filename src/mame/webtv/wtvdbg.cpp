@@ -17,7 +17,8 @@ DEVICE_INPUT_DEFAULTS_END
 
 wtvdbg_device_base::wtvdbg_device_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock) :
 	rs232_port_device(mconfig, type, tag, owner, clock),
-	m_serial_rx_handler(*this)
+	m_serial_rx_handler(*this),
+	m_serial_tx_empty_handler(*this)
 {
 	wtvdbg_device_base::set_fixed(false);
 
@@ -146,6 +147,8 @@ TIMER_CALLBACK_MEMBER(wtvdbg_device_base::serial_tx_tick)
 		{
 			m_serial_tx_buff_index = 0x0;
 			m_serial_tx_buff_size = 0x0;
+
+			m_serial_tx_empty_handler(1);
 		}
 		else
 		{

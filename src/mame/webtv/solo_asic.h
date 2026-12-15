@@ -85,23 +85,35 @@ constexpr uint32_t NVCNTL_WRITE_EN = 1 << 2;
 constexpr uint32_t NVCNTL_SDA_W    = 1 << 1;
 constexpr uint32_t NVCNTL_SDA_R    = 1 << 0;
 
-// UTV modem phone line GPIO bits
+// Softmodem GPIO bits (but also used on hardmodem chips)
 //
-// On the UTV there's an AltoCom binary blob (/System/GCC_SM.mod) that calls into modem.dll to set these bits below:
+// On the UTV there's an AltoCom binary blob (/System/GCC_SM.mod) that calls into modem.dll to set these bits below.
+// On WebTV OS boxes it mostly uses GPIO_SOFTMODEM_RESET (MOD_RESET_N in the schematic) which is the same as DAA_HOOKSW_N. Some WebTV OS builds use an external softmodem blob like the UTV, some staticly link it.
 //
-// This bit is 0 (low) when the hook relay activates on the UTV.
-constexpr uint32_t GPIO_UTV_SOFTMODEM_LINE_CHECK       = 1 << 14;
-// Some other bit that may control anothe relay, not sure yet
-constexpr uint32_t GPIO_UTV_SOFTMODEM_UNKNOWN1         = 1 <<  5;
-// This bit alternates between 0 and 1 and is checked while the line is off hook.
-constexpr uint32_t GPIO_UTV_SOFTMODEM_HAS_LINE_VOLTAGE = 1 <<  6;
-// The UTV gives up if GPIO_UTV_SOFTMODEM_HAS_LINE_VOLTAGE doesn't alternate within 1 second (via modem.dll dissasembly)
+// This is pin unconnected  on the Rockwell RCVDL56ACFW hardmodem on LC2 boxes but a path was traced out in the LC2 schematic.
+// This is pin 23 of the DM207 named "DAA_LSTAT" in SAT-W60.pdf (and the LC2 schematic)
+// DM207 datasheet notes (out): Line Status-In idle mode, this pin outputs a series of pulses whose frequency is directly related to line voltage (V/f function). In snoop or Off-hook modes, the output will give a single pulse if the line current is suddenly decreased indicating a parallel phone going Off-hook.
+constexpr uint32_t GPIO_SOFTMODEM_LSTAT      = 1 << 4;
+// This bit is 0 (low) when the hook relay activates on the UTV. Used to reset the 
+// This is pin 21 of the DM207 named "DAA_HOOKSW_N" in SAT-W60.pdf (and the LC2 schematic)
+// DM207 datasheet notes (in): OFF-HOOK LOW-Negative assertion Off-hook control input. Includes an internal pull-up resistor
+constexpr uint32_t GPIO_SOFTMODEM_HOOKSW     = 1 << 14;
+// This is just to make the name more clear with how software uses this HOOKSW pin. Same explanation as GPIO_SOFTMODEM_HOOKSW
+constexpr uint32_t GPIO_SOFTMODEM_RESET      = 1 << 14;
+// This is pin 6 of the DM207 named "DAA_SNOOP_N" in SAT-W60.pdf (and the LC2 schematic)
+// DM207 datasheet notes (in): On-hook Monitor Low-Logic Low activates the On-hook Monitor function, which includes an internal pull-up resistor.
+constexpr uint32_t GPIO_SOFTMODEM_SNOOP      = 1 <<  5;
+// This appeard to be connected to pin 15 of the Si2456 on the hardmodem UTV dev box. No schematic available to me.
+// This is pin 53 on the Rockwell RCVDL56ACFW hardmodem on LC2 boxes.
+// This is pin 22 of the DM207 named "DAA_SRING_DET" in SAT-W60.pdf (and the LC2 schematic)
+// On softmodem boxes, this bit alternates between 0 and 1 and is checked while the line is off hook.
+// DM207 datasheet notes (out): RING Detect-In IDLE modes it outputs a 4 ms positive pulse for each full cycle or half cycle depending on the value of pin #7 on the DL207. In snoop or Off-hook modes, the output is the same as LSTAT.
+constexpr uint32_t GPIO_SOFTMODEM_RING_DET   = 1 <<  6;
+// The UTV gives up if GPIO_SOFTMODEM_RING_DET doesn't alternate within 1 second (via modem.dll dissasembly)
+////XXXX This checker is also used on the hardmodem UTV dev box (Silicon Laboratories Si2456)
 // I'm just satisfying software with a change rate that's less than 1s but not so low it causes performance issues with MAME.
 // This probably fires based on the polarity of the line waveform, which would change much faster than this.
-constexpr uint32_t UTV_LINE_VOLTAGE_CHECKER_USEC       = 250000; // 250ms
-//
-// Non-UTV hook relay toggle GPIO bit. 0=off hook, 1=on hook
-constexpr uint32_t GPIO_SOFTMODEM_RESET                = 1 << 14;
+constexpr uint32_t UTV_RING_DET_CHECKER_USEC = 250000; // 250ms
 
 constexpr uint8_t  INS8250_LSR_TSRE = 0x40;
 constexpr uint8_t  INS8250_LSR_THRE = 0x20;
@@ -126,6 +138,10 @@ constexpr uint8_t MODFW_MSG_IDX_FLUSH1          = 0x1d;
 constexpr uint8_t modfw_message[] = "\x0a\x0a.""Download Modem Firmware ................""\x0d\x0a""Modem Firmware Successfully Loaded""\x0d\x0a";
 constexpr uint8_t modfw_enable_string[] = "AT**\x0d";
 constexpr uint8_t modfw_reset_string[] = "ATZ\x0d";
+
+constexpr uint32_t SUC_UART_IRQ_RX_TRIGGER  = 1 << 2; 
+constexpr uint32_t SUC_UART_IRQ_TX_EMPTY    = 1 << 5;
+constexpr uint32_t SUC_HARDMODEM_FIFO_DEPTH = 16;
 
 class solo_asic_device : public device_t, public device_serial_interface
 {
@@ -284,6 +300,7 @@ protected:
 	uint32_t modfw_enable_index;
 	uint32_t modfw_reset_index;
 	bool do7e_hack = false;
+	uint32_t m_sucgpu_ier = 0;
 
 private:
 
@@ -334,6 +351,7 @@ private:
 	void update_gpu_card();
 	void update_sc_timer();
 	void update_sucunit_irqs();
+	uint32_t sucserial_hardmodem_isr();
 
 	void int_enable_vid_w(int state);
 	void irq_vid_w(int state);
@@ -574,6 +592,7 @@ private:
 	void reg_a208_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // SUCGPU_IER_S (write)
 	uint32_t reg_a20c_r();                                                  // SUCGPU_IER_C (read)
 	void reg_a20c_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // SUCGPU_IER_C (write)
+	uint32_t reg_a210_r();                                                  // SUCGPU_IER (read)
 	void reg_a210_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // SUCGPU_IER (write)
 	void reg_a2b0_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // SUCGPU_GPIOVAL_S (write)
 	void reg_a2b4_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // SUCGPU_GPIOVAL_C (write)

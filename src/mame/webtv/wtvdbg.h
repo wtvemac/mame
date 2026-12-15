@@ -18,6 +18,7 @@ public:
 	wtvdbg_device_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock = 0);
 
 	auto serial_rx_handler() { return m_serial_rx_handler.bind(); }
+	auto serial_tx_empty_handler() { return m_serial_tx_empty_handler.bind(); }
 
 	uint16_t serial_tx_buffcnt_r();
 	uint16_t serial_tx_buffmax_r();
@@ -57,6 +58,7 @@ protected:
 	virtual void device_reset() override ATTR_COLD;
 
 	devcb_write_line m_serial_rx_handler;
+	devcb_write_line m_serial_tx_empty_handler;
 
 };
 
