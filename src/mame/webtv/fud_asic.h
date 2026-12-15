@@ -25,8 +25,12 @@ public:
 	// MPEG Transport on BAR2
 	static constexpr uint32_t TP_SIZE        = 0x10000;
 
+	static constexpr uint32_t GPIO_INT_TP1      = 1 << 10;
+	static constexpr uint32_t GPIO_INT_TP0      = 1 <<  8;
 	// FUD GPIO bit for the OHCI interrupt
-	static constexpr uint32_t GPIO_USB_IRQ   = 1 << 5;
+	static constexpr uint32_t GPIO_USB_IRQ      = 1 <<  5;
+	// "My Shows" or blue recording indicator
+	static constexpr uint32_t GPIO_MY_SHOWS_LED = 1 <<  4;
 
 	fud_asic_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0, uint32_t main_id = 0x14148020, uint32_t revision = 0x00);
 
@@ -49,8 +53,6 @@ private:
 	uint32_t cfg_0040_r();
 	void cfg_0040_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0);
 
-	static constexpr uint32_t GPIO_INT_TP0     = 1 << 8;
-	static constexpr uint32_t GPIO_INT_TP1     = 1 << 10;
 
 	static constexpr uint32_t PCI_COMMAND_MEMORY_ENABLE = 0x0002;
 
@@ -121,6 +123,8 @@ private:
 	required_device<mips3_device> m_hostcpu;
 	devcb_read_line m_ca_card_present;
 
+	output_finder<> m_utvmyshows_led;
+
 	std::unique_ptr<uint32_t[]> m_tp_regs;
 	tp_dma_state m_tp_dma[TP_PROC_COUNT * TP_DMA_COUNT];
 	uint8_t m_guide_cc[TP_PROC_COUNT];
@@ -136,22 +140,30 @@ private:
 
 	uint32_t m_cfg_0040;
 
+	uint32_t m_gpio_out;
+	uint32_t m_gpio_in;
+	uint32_t m_gpio_in_ints;
 	uint32_t m_gpio_intenable;
 	uint32_t m_gpio_intstat;
-	uint32_t m_gpio_level;
-	uint32_t m_gpio_inputs;
 
+	void check_gpio_out();
 	void set_gpio_irq(uint32_t mask, int state);
 	void update_gpio_irq();
 
-	uint32_t gpio_002c_r();          // GPIO_INTEN (read)
-	void gpio_002c_w(uint32_t data); // GPIO_INTEN_S (write)
-	uint32_t gpio_0030_r();          // GPIO_INTSTAT (read)
-	void gpio_0030_w(uint32_t data); // GPIO_INTSTAT_C (write)
-	uint32_t gpio_0034_r();          // GPIO pending & enabled (read)
-	void gpio_0034_w(uint32_t data); // GPIO_INTEN_S (write)
-	uint32_t gpio_003c_r();          // GPIO_INTEN (read)
-	void gpio_003c_w(uint32_t data); // GPIO_INTSTAT_C (write)
+	uint32_t gpio_0000_r();                                                  // GPIO_OUT (read)
+	void gpio_0000_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // GPIO_OUT (write)
+	uint32_t gpio_0004_r();                                                  // GPIO_OUT_S (read)
+	void gpio_0004_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // GPIO_OUT_S (write)
+	uint32_t gpio_0008_r();                                                  // GPIO_OUT_C (read)
+	void gpio_0008_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // GPIO_OUT_C (write)
+	uint32_t gpio_002c_r();                                                  // GPIO_INTEN (read)
+	void gpio_002c_w(uint32_t data);                                         // GPIO_INTEN_S (write)
+	uint32_t gpio_0030_r();                                                  // GPIO_INTSTAT (read)
+	void gpio_0030_w(uint32_t data);                                         // GPIO_INTSTAT_C (write)
+	uint32_t gpio_0034_r();                                                  // GPIO pending & enabled (read)
+	void gpio_0034_w(uint32_t data);                                         // GPIO_INTEN_S (write)
+	uint32_t gpio_003c_r();                                                  // GPIO_INTEN (read)
+	void gpio_003c_w(uint32_t data);                                         // GPIO_INTSTAT_C (write)
 
 	tp_dma_state &tp_dma(uint32_t proc, uint32_t channel)
 	{ 
@@ -168,7 +180,7 @@ private:
 
 	bool tp_decode(uint32_t byte_offset, uint32_t &proc, uint32_t &reg);
 	uint32_t tp_r(offs_t offset);
-	void tp_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0);
+	void tp_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U);
 
 	void tp_dma_control_w(uint32_t proc, uint32_t channel, uint32_t old_data, uint32_t data);
 	bool tp_dma_load_next(uint32_t proc, uint32_t channel);

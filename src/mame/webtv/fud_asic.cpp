@@ -12,7 +12,8 @@ DEFINE_DEVICE_TYPE(FUD_ASIC, fud_asic_device, "fud_asic_device", "WebTV FUD ASIC
 fud_asic_device::fud_asic_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock, uint32_t main_id, uint32_t revision) :
 	pci_device(mconfig, FUD_ASIC, tag, owner, clock),
 	m_hostcpu(*this, ":maincpu"),
-	m_ca_card_present(*this, 0)
+	m_ca_card_present(*this, 0),
+	m_utvmyshows_led(*this, "utvmyshows_led")
 {
 	// The device class is unknown to me but it doesn't look important on the software side.
 	// Will need a custom .exe or approm to read the PCI config to get the true value.
@@ -37,10 +38,11 @@ void fud_asic_device::device_start()
 	m_tp_regs = std::make_unique<uint32_t[]>(TP_SIZE / 4);
 
 	save_item(NAME(m_cfg_0040));
+	save_item(NAME(m_gpio_out));
+	save_item(NAME(m_gpio_in));
+	save_item(NAME(m_gpio_in_ints));
 	save_item(NAME(m_gpio_intenable));
 	save_item(NAME(m_gpio_intstat));
-	save_item(NAME(m_gpio_level));
-	save_item(NAME(m_gpio_inputs));
 	save_pointer(NAME(m_tp_regs), TP_SIZE / 4);
 	save_item(STRUCT_MEMBER(m_tp_dma, active));
 	save_item(STRUCT_MEMBER(m_tp_dma, start));
@@ -55,10 +57,13 @@ void fud_asic_device::device_reset()
 	pci_device::device_reset();
 
 	m_cfg_0040 = 0x0;
+	m_gpio_out = 0x0;
+	m_gpio_in = 0x0;
+	m_gpio_in_ints = 0x0;
 	m_gpio_intenable = 0x0;
 	m_gpio_intstat = 0x0;
-	m_gpio_level = 0x0;
-	m_gpio_inputs = 0x0;
+
+	m_utvmyshows_led = 1;
 
 	std::fill_n(m_tp_regs.get(), TP_SIZE / 4, 0);
 
@@ -91,6 +96,10 @@ void fud_asic_device::bar2_map(address_map &map)
 {
 	map(0x0000, TP_SIZE - 1).rw(FUNC(fud_asic_device::tp_r), FUNC(fud_asic_device::tp_w));
 
+	map(0x0000, 0x0003).rw(FUNC(fud_asic_device::gpio_0000_r), FUNC(fud_asic_device::gpio_0000_w));
+	map(0x0004, 0x0007).rw(FUNC(fud_asic_device::gpio_0004_r), FUNC(fud_asic_device::gpio_0004_w));
+	map(0x0008, 0x000b).rw(FUNC(fud_asic_device::gpio_0008_r), FUNC(fud_asic_device::gpio_0008_w));
+
 	map(0x002c, 0x002f).rw(FUNC(fud_asic_device::gpio_002c_r), FUNC(fud_asic_device::gpio_002c_w));
 	map(0x0030, 0x0033).rw(FUNC(fud_asic_device::gpio_0030_r), FUNC(fud_asic_device::gpio_0030_w));
 	map(0x0034, 0x0037).rw(FUNC(fud_asic_device::gpio_0034_r), FUNC(fud_asic_device::gpio_0034_w));
@@ -118,9 +127,9 @@ void fud_asic_device::cfg_0040_w(offs_t offset, uint32_t data, uint32_t mem_mask
 void fud_asic_device::set_usb_irq(int state)
 {
 	if (state)
-		m_gpio_inputs |= fud_asic_device::GPIO_USB_IRQ;
+		m_gpio_in_ints |= fud_asic_device::GPIO_USB_IRQ;
 	else
-		m_gpio_inputs &= ~fud_asic_device::GPIO_USB_IRQ;
+		m_gpio_in_ints &= ~fud_asic_device::GPIO_USB_IRQ;
 
 	fud_asic_device::update_gpio_irq();
 }
@@ -135,6 +144,14 @@ TIMER_CALLBACK_MEMBER(fud_asic_device::set_tuner_lock)
 		fud_asic_device::set_gpio_irq(gpio_tuner_lock, ASSERT_LINE);
 }
 
+void fud_asic_device::check_gpio_out()
+{
+	if(m_gpio_out & GPIO_MY_SHOWS_LED)
+		m_utvmyshows_led = 2;
+	else
+		m_utvmyshows_led = 1;
+}
+
 void fud_asic_device::set_gpio_irq(uint32_t mask, int state)
 {
 	if (state)
@@ -147,10 +164,46 @@ void fud_asic_device::set_gpio_irq(uint32_t mask, int state)
 
 void fud_asic_device::update_gpio_irq()
 {
-	if ((m_gpio_intstat | m_gpio_level | m_gpio_inputs) & m_gpio_intenable)
+	if ((m_gpio_intstat | m_gpio_in_ints) & m_gpio_intenable)
 		m_hostcpu->set_input_line(MIPS3_IRQ2, ASSERT_LINE);
 	else
 		m_hostcpu->set_input_line(MIPS3_IRQ2, CLEAR_LINE);
+}
+
+uint32_t fud_asic_device::gpio_0000_r()
+{
+	return m_gpio_out;
+}
+
+void fud_asic_device::gpio_0000_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+{
+	COMBINE_DATA(&m_gpio_out);
+
+	fud_asic_device::check_gpio_out();
+}
+
+uint32_t fud_asic_device::gpio_0004_r()
+{
+	return m_gpio_out;
+}
+
+void fud_asic_device::gpio_0004_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+{
+	m_gpio_out |= (data & mem_mask);
+
+	fud_asic_device::check_gpio_out();
+}
+
+uint32_t fud_asic_device::gpio_0008_r()
+{
+	return m_gpio_out;
+}
+
+void fud_asic_device::gpio_0008_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+{
+	m_gpio_out &= ~(data & mem_mask);
+
+	fud_asic_device::check_gpio_out();
 }
 
 uint32_t fud_asic_device::gpio_002c_r()
@@ -167,7 +220,7 @@ void fud_asic_device::gpio_002c_w(uint32_t data)
 
 uint32_t fud_asic_device::gpio_0030_r()
 {
-	return m_gpio_intstat | m_gpio_level | m_gpio_inputs;
+	return m_gpio_intstat | m_gpio_in_ints;
 }
 
 void fud_asic_device::gpio_0030_w(uint32_t data)
@@ -179,7 +232,7 @@ void fud_asic_device::gpio_0030_w(uint32_t data)
 
 uint32_t fud_asic_device::gpio_0034_r()
 {
-	return (m_gpio_intstat | m_gpio_level | m_gpio_inputs) & m_gpio_intenable;
+	return (m_gpio_intstat | m_gpio_in_ints) & m_gpio_intenable;
 }
 
 void fud_asic_device::gpio_0034_w(uint32_t data)
@@ -363,15 +416,15 @@ bool fud_asic_device::tp_dma_write_record(uint32_t proc, uint32_t channel, const
 
 void fud_asic_device::tp_update_irq()
 {
-	uint32_t level = 0;
-
 	if (tp_reg(0, TP_CTLSTAT) & 0x1f)
-		level |= GPIO_INT_TP0;
+		m_gpio_in_ints |= GPIO_INT_TP0;
+	else
+		m_gpio_in_ints &= (~GPIO_INT_TP0);
 
 	if (tp_reg(1, TP_CTLSTAT) & 0x1f)
-		level |= GPIO_INT_TP1;
-
-	m_gpio_level = level;
+		m_gpio_in_ints |= GPIO_INT_TP1;
+	else
+		m_gpio_in_ints &= (~GPIO_INT_TP1);
 
 	fud_asic_device::update_gpio_irq();
 }
