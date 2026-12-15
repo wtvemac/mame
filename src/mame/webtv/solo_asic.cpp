@@ -2382,6 +2382,8 @@ void solo_asic_device::utvdma_start()
 
 void solo_asic_device::utvdma_next()
 {
+	solo_asic_device::set_dev_irq(BUS_INT_DEV_DMA, ASSERT_LINE);
+
 	if (m_utvdma_src != m_utvdma_csrc || m_utvdma_dst != m_utvdma_cdst || m_utvdma_csize != m_utvdma_size || m_utvdma_cmode != m_utvdma_mode)
 		solo_asic_device::utvdma_start();
 	else
