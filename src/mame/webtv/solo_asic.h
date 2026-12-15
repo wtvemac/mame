@@ -530,7 +530,22 @@ private:
 
 	/* sucUnit registers */
 
-	// SUCGPU is the debug serial port (FIFO registers only) or on the UTV with a -bitb Smart Card it's the WebTV Smart Card interface
+	// SUCGPU:
+	//   UTV:
+	//     is the debug serial port (FIFO registers only) or the WebTV Smart Card interface
+	//     one or the other is selected via two -bitb slots. One or the other will be selected (debug serial preferred) and the other is empty, if both -bitb slots aren't attached then both are empty.
+	//   UTV Dev:
+	//     is the hardmodem interface. Can be attached via -bitb or remains empty if there's no -bitb attachment.
+	//   Others:
+	//     is the debug serial port (FIFO registers only). Can be attached via -bitb or remains empty if there's no -bitb attachment.
+	//
+	// SUCSC0:
+	//   UTV:
+	//     is the satellite CA Smart Card interface. Can be attached via -bitb or faked if there's no -bitb attachment.
+	//   UTV Dev:
+	//     is the satellite CA Smart Card interface. Can be attached via -bitb or faked if there's no -bitb attachment.
+	//   Others:
+	//     is the WebTV Smart Card interface. Can be attached via -bitb or remains empty if there's no -bitb attachment.
 
 	void reg_a000_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U); // SUCGPU_TFFHR (write)
 	uint32_t reg_a00c_r();                                                  // SUCGPU_TFFCNT (read)

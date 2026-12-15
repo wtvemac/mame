@@ -1670,7 +1670,9 @@ void solo_asic_device::reg_5010_w(uint32_t data)
 	m_memtiming = data;
 }
 
-// sucUnit registers
+// sucUnit registers. NOTE: if this expands more we probably want a refactor so different devices on sucUnit slots can scale better.
+
+// SUCGPU
 
 void solo_asic_device::reg_a000_w(offs_t offset, uint32_t data, uint32_t mem_mask)
 {
@@ -1971,6 +1973,8 @@ void solo_asic_device::reg_a2b8_w(offs_t offset, uint32_t data, uint32_t mem_mas
 		solo_asic_device::update_sucunit_irqs();
 	}
 }
+
+// SUCSC0
 
 void solo_asic_device::reg_a800_w(offs_t offset, uint32_t data, uint32_t mem_mask)
 {
