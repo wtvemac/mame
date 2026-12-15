@@ -486,6 +486,7 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 		UTV_PCI_HOST(config, m_pcihost, 0, "maincpu");
 
 		FUD_ASIC(config, m_fudasic);
+		m_fudasic->set_my_shows_active_low((chip_id >> 24) == 0x09);
 		m_fudasic->ca_card_present_callback().set(m_soloasic, FUNC(solo_asic_device::ca_card_present));
 
 		if (m_device_config & webtv2_state::USB)

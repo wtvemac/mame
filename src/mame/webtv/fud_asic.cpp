@@ -57,13 +57,13 @@ void fud_asic_device::device_reset()
 	pci_device::device_reset();
 
 	m_cfg_0040 = 0x0;
-	m_gpio_out = 0x0;
+	m_gpio_out = m_my_shows_active_low ? GPIO_MY_SHOWS_LED : 0;
 	m_gpio_in = 0x0;
 	m_gpio_in_ints = 0x0;
 	m_gpio_intenable = 0x0;
 	m_gpio_intstat = 0x0;
 
-	m_utvmyshows_led = 1;
+	check_gpio_out();
 
 	std::fill_n(m_tp_regs.get(), TP_SIZE / 4, 0);
 
@@ -146,7 +146,7 @@ TIMER_CALLBACK_MEMBER(fud_asic_device::set_tuner_lock)
 
 void fud_asic_device::check_gpio_out()
 {
-	if(m_gpio_out & GPIO_MY_SHOWS_LED)
+	if(((m_gpio_out & GPIO_MY_SHOWS_LED) != 0) != m_my_shows_active_low)
 		m_utvmyshows_led = 2;
 	else
 		m_utvmyshows_led = 1;

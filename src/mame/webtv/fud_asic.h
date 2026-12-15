@@ -36,6 +36,7 @@ public:
 
 	auto ca_card_present_callback() { return m_ca_card_present.bind(); }
 
+	void set_my_shows_active_low(bool active_low) { m_my_shows_active_low = active_low; }
 	void set_usb_irq(int state);
 
 protected:
@@ -124,6 +125,7 @@ private:
 	devcb_read_line m_ca_card_present;
 
 	output_finder<> m_utvmyshows_led;
+	bool m_my_shows_active_low = false;
 
 	std::unique_ptr<uint32_t[]> m_tp_regs;
 	tp_dma_state m_tp_dma[TP_PROC_COUNT * TP_DMA_COUNT];
