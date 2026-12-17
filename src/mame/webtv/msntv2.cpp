@@ -753,6 +753,13 @@ ROM_START(msntv2)
 	ROM_SYSTEM_BIOS(1, "bios-retail", "RM4100 Retail BIOS (v1.387)")
 	ROMX_LOAD("bios-retail.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(1))
 	//
+	// bios-zefie.bin took my bios-emac.bin (a couple versions back from bios-emac-mame-only.bin) and modified/improved it further.
+	//     NOTE: bios mods were made using AI
+	//     Details: https://msntv2.webtv.onl/bios/
+	//
+	ROM_SYSTEM_BIOS(2, "bios-zefie", "RM4100 zefie-mod BIOS (v1.387)")
+	ROMX_LOAD("bios-zefie.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(2))
+	//
 	// This isn't included since the Thomson IP1000 doesn't seem to be a MSNTV2 box. Might be worth adding another machine for this since it's the same tech as the MSNTV2. Uncomment to add this yourself for now.
 	//
 	// bios-euro.bin I believe is the BIOS for the Thomson IP1000
@@ -771,27 +778,32 @@ ROM_START(msntv2)
 	//     - This mod is from toc2rta. Details: https://wiki.webtv.zone/mediawiki/index.php/Installing_Linux_on_the_MSN_TV_2_(RM4100)
 	//     - Video out isn't working in toc2rta's version of Linux. Linux does support most of MSNTV2's hardware out-of-the-box so it's possible to get it working if you put in the work.
 	//
-	ROM_SYSTEM_BIOS(2, "bios-toc2rta", "RM4100 toc2rta-mod BIOS (v1.387)")
-	ROMX_LOAD("bios-toc2rta.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(2))
+	ROM_SYSTEM_BIOS(3, "bios-toc2rta", "RM4100 toc2rta-mod BIOS (v1.387)")
+	ROMX_LOAD("bios-toc2rta.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(3))
 	//
 	// Note: bios-pc.bin and bios-coreboot.bin might be split into a separate machine config since they work best with modified hardware.
 	//
 	// bios-pc.bin:
 	//     - Regular PC BIOS. Turns the MSNTV2 into a PC.
 	//
-	ROM_SYSTEM_BIOS(3, "bios-pc", "PC BIOS")
-	ROMX_LOAD("bios-pc.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(3))
+	ROM_SYSTEM_BIOS(4, "bios-pc", "PC BIOS")
+	ROMX_LOAD("bios-pc.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(4))
 	//
 	// bios-coreboot.bin:
 	//     - Older coreboot image from the settoplinux folks. Newer versions of Coreboot stripped the RM4100 out. 
 	//     - It requres Linux to be placed in its own partition. Loaded using FILO.
 	//     - Similar to bios-pc.bin, the MSNTV2 is treated like a PC.
 	//
-	ROM_SYSTEM_BIOS(4, "bios-coreboot", "Coreboot BIOS")
-	ROMX_LOAD("bios-coreboot.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(4))
+	ROM_SYSTEM_BIOS(5, "bios-coreboot", "Coreboot BIOS")
+	ROMX_LOAD("bios-coreboot.bin", 0x000000, 0x100000, NO_DUMP, ROM_BIOS(5))
 
 	DISK_REGION("pci:1f.1:ide0:0:cf")
-	DISK_IMAGE("tv2hdd", 0x0000, NO_DUMP )
+	ROMX_LOAD("tv2hdd", 0x0000, 0, NO_DUMP, DISK_READWRITE | ROM_BIOS(0)) // tv2hdd.chd for bios-emac
+	ROMX_LOAD("tv2hdd", 0x0000, 0, NO_DUMP, DISK_READWRITE | ROM_BIOS(1)) // tv2hdd.chd for bios-retail
+	ROMX_LOAD("nx2hdd", 0x0000, 0, NO_DUMP, DISK_READWRITE | ROM_BIOS(2)) // nx2hdd.chd for bios-zefie (different from others)
+	ROMX_LOAD("tv2hdd", 0x0000, 0, NO_DUMP, DISK_READWRITE | ROM_BIOS(3)) // tv2hdd.chd for bios-toc2rta
+	ROMX_LOAD("tv2hdd", 0x0000, 0, NO_DUMP, DISK_READWRITE | ROM_BIOS(4)) // tv2hdd.chd for bios-pc
+	ROMX_LOAD("tv2hdd", 0x0000, 0, NO_DUMP, DISK_READWRITE | ROM_BIOS(5)) // tv2hdd.chd for bios-coreboot
 ROM_END
 
 ////////////////////////////////////////////
