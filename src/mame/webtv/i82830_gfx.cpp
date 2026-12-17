@@ -45,6 +45,8 @@ void i82830_graphics_device::device_reset()
 
 	std::fill(std::begin(m_mm_block), std::end(m_mm_block), 0);
 
+	m_mm_block[i82830_graphics_device::MM_DISPLAY_PACNTR] = i82830_graphics_device::GFX_DSPCNTR_DEFAULT;
+
 	i82830_graphics_device::pins_execute_stop();
 }
 
@@ -665,8 +667,8 @@ uint32_t i82830_graphics_device::mm_block_r(offs_t offset)
 			data = 0x000003bf; // 0x1e0
 			break;
 
-		case i82830_graphics_device::MM_DISPLAY_UNKNOWN1:
-			data = 0x18100000;
+		case i82830_graphics_device::MM_DISPLAY_PACNTR:
+			data = (m_mm_block[offset] & ~i82830_graphics_device::GFX_DSPCNTR_LINE_DOUBLE_MASK) | i82830_graphics_device::GFX_DSPCNTR_LINE_DOUBLE;
 			break;
 
 		default:

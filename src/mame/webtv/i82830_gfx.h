@@ -61,6 +61,23 @@ public:
 	static constexpr uint32_t GFX_OVR_STS_LINENO_MAX   = 0x800;
 	static constexpr uint32_t GFX_OVR_STS_LINENO_MASK  = (i82830_graphics_device::GFX_OVR_STS_LINENO_MAX - 1) << i82830_graphics_device::GFX_OVR_STS_LINENO_SHIFT;
 
+	// Display plane control these come from Linux's i915 driver (i9xx_plane_regs.h)
+	static constexpr uint32_t GFX_DSPCNTR_ENABLE                = 1 << 31;
+	static constexpr uint32_t GFX_DSPCNTR_PIPE_GAMMA_ENABLE     = 1 << 30;
+	static constexpr uint32_t GFX_DSPCNTR_FORMAT_SHIFT          = 26;
+	static constexpr uint32_t GFX_DSPCNTR_FORMAT_MASK           = 0xf << i82830_graphics_device::GFX_DSPCNTR_FORMAT_SHIFT;
+	static constexpr uint32_t GFX_DSPCNTR_FORMAT_8BPP           = 0x2 << i82830_graphics_device::GFX_DSPCNTR_FORMAT_SHIFT;
+	static constexpr uint32_t GFX_DSPCNTR_FORMAT_BGRX555        = 0x4 << i82830_graphics_device::GFX_DSPCNTR_FORMAT_SHIFT;
+	static constexpr uint32_t GFX_DSPCNTR_FORMAT_BGRX565        = 0x5 << i82830_graphics_device::GFX_DSPCNTR_FORMAT_SHIFT;
+	static constexpr uint32_t GFX_DSPCNTR_FORMAT_BGRX888        = 0x6 << i82830_graphics_device::GFX_DSPCNTR_FORMAT_SHIFT; // 32bpp
+	static constexpr uint32_t GFX_DSPCNTR_STEREO_ENABLE         = 1 << 25;
+	static constexpr uint32_t GFX_DSPCNTR_PIPE_SEL_B            = 1 << 24;
+	static constexpr uint32_t GFX_DSPCNTR_SRC_KEY_ENABLE        = 1 << 22;
+	static constexpr uint32_t GFX_DSPCNTR_LINE_DOUBLE_MASK      = 3 << 20;
+	static constexpr uint32_t GFX_DSPCNTR_LINE_DOUBLE           = 1 << 20;
+	// This value is needed for the MSNTV2 to boot and not complain
+	static constexpr uint32_t GFX_DSPCNTR_DEFAULT               = i82830_graphics_device::GFX_DSPCNTR_FORMAT_BGRX888 | i82830_graphics_device::GFX_DSPCNTR_LINE_DOUBLE;
+
 	static constexpr uint32_t MM_SIZE                     = 0x80000; // 512kB
 
 	// Instruction and Interrupt Control Registers (0x01000h-0x02FFF)
@@ -218,7 +235,7 @@ public:
 	static constexpr uint32_t MM_DISPLAY_CURCNTR           = 0x70080 >> 2;
 	static constexpr uint32_t MM_DISPLAY_CURBASE           = 0x70084 >> 2;
 	static constexpr uint32_t MM_DISPLAY_CURPOS            = 0x70088 >> 2;
-	static constexpr uint32_t MM_DISPLAY_UNKNOWN1          = 0x70180 >> 2; // Used on the MSNTV2; needs "& 0x300000 == 0x100000" if MM_TV_UNKNOWN1 "& 0x80100000 != 0x80100000"
+	static constexpr uint32_t MM_DISPLAY_PACNTR            = 0x70180 >> 2; // Used on the MSNTV2; aka display plane A control. Retail MSNTV2 needs "& GFX_DSPCNTR_LINE_DOUBLE_MASK == GFX_DSPCNTR_LINE_DOUBLE" if MM_TV_UNKNOWN1 "& 0x80100000 != 0x80100000"
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN3          = 0x70184 >> 2; // Used on the MSNTV2
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN4          = 0x70188 >> 2; // Used on the MSNTV2; effected by if MM_TV_UNKNOWN1 "& 0x80100000 == 0x80100000"
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN5          = 0x7019c >> 2; // Used on the MSNTV2; needs "!= *MM_DISPLAY_UNKNOWN3"
