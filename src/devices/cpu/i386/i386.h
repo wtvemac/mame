@@ -620,7 +620,7 @@ protected:
 		uint32_t drc_debug_arg1;
 		uint32_t drc_debug_arg2;
 	};
-	internal_i386_state *m_core;
+	internal_i386_state *m_core = nullptr;
 
 	bool m_drc_enabled;
 
