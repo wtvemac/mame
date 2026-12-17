@@ -627,6 +627,7 @@ void msntv2_state::msntv2(machine_config &config)
 		// The MSNTV2 v1.387 BIOS will assume 128MB is on the board and then query the SMBus for SPD data to add additional memory.
 		// The MSNTV2 board has a DIMM slot footprint on the board to add additional memory modules.
 		I82830_HOST(config, m_mcu, 0, "maincpu", usable_ram_size);
+			m_mcu->reset_control_write_callback().set(m_south_lpc_bridge, FUNC(i82801_lpc_device::reset_control_w));
 			m_mcu->interrupt_pin_w(0, i82801_lpc_device::INT_PIN_NONE);
 			m_mcu->enable_agp(false); // The AGP bridge @ pci:01.0 is not available
 

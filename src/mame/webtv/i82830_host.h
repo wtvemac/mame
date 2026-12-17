@@ -118,6 +118,8 @@ public:
 
 	i82830_host_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
+	auto reset_control_write_callback() { return m_reset_control_w_cb.bind(); }
+
 	template <typename T> void set_cpu_tag(T &&tag)
 	{
 		m_hostcpumem.set_tag(std::forward<T>(tag));
@@ -209,10 +211,15 @@ protected:
 
 	virtual uint8_t capptr_r() override ATTR_COLD;
 
+	virtual uint32_t config_address_r(offs_t offset = 0, uint32_t mem_mask = ~0U) override;
+	virtual void config_address_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U) override;
+
 private:
 
 	required_device<device_memory_interface> m_hostcpumem;
 	required_device<i386_device> m_hostcpu;
+
+	devcb_write8 m_reset_control_w_cb;
 
 	uint32_t m_ram_size;
 	std::vector<uint32_t> m_ram;

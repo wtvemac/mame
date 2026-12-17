@@ -13,7 +13,8 @@ DEFINE_DEVICE_TYPE(I82830_HOST, i82830_host_device, "i82830_host", "Intel 830M C
 i82830_host_device::i82830_host_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: pci_host_device(mconfig, I82830_HOST, tag, owner, clock),
 	m_hostcpumem(*this, finder_base::DUMMY_TAG),
-	m_hostcpu(*this, finder_base::DUMMY_TAG)
+	m_hostcpu(*this, finder_base::DUMMY_TAG),
+	m_reset_control_w_cb(*this)
 {
 	m_ram_size = i82830_host_device::MIN_RAM_SIZE;
 	m_ram.reserve(m_ram_size >> 2);
@@ -88,6 +89,24 @@ void i82830_host_device::reset_all_mappings()
 
 	m_smram_cntl = i82830_host_device::SMRAM_CNTL_C_BASE_SPACE2;
 	m_esmram_cntl = i82830_host_device::ESMRAM_CNTL_CACHE | i82830_host_device::ESMRAM_CNTL_L1_EN | i82830_host_device::ESMRAM_CNTL_L2_EN;
+}
+
+uint32_t i82830_host_device::config_address_r(offs_t offset, uint32_t mem_mask)
+{
+	if(mem_mask == 0xffffffff)
+		return pci_host_device::config_address_r(offset, mem_mask);
+	else if(mem_mask == 0x0000ff00)
+		return 0x00000000;
+	else
+		return 0xffffffff;
+}
+
+void i82830_host_device::config_address_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+{
+	if(mem_mask == 0xffffffff)
+		pci_host_device::config_address_w(offset, data, mem_mask);
+	else if(mem_mask == 0x0000ff00)
+		m_reset_control_w_cb(data >> 8);
 }
 
 void i82830_host_device::map_extra(uint64_t memory_window_start, uint64_t memory_window_end, uint64_t memory_offset, address_space *memory_space,

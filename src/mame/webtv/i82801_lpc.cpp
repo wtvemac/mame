@@ -266,6 +266,14 @@ void i82801_lpc_device::map_extra(uint64_t memory_window_start, uint64_t memory_
 	// m_lpc_en is not checked here. SuperIO is enabled by the driver and that will handle logical device activation.
 }
 
+void i82801_lpc_device::reset_control_w(uint8_t data)
+{
+	if(data & i82801_lpc_device::RST_CNTL_FULL_RST)
+		machine().schedule_hard_reset();
+	else if(data & i82801_lpc_device::RST_CNTL_RST_CPU)
+		machine().schedule_soft_reset();
+}
+
 void i82801_lpc_device::misc_map(address_map &map)
 {
 	map(0x0000, 0x001f).rw(m_dmac_master, FUNC(am9517a_device::read), FUNC(am9517a_device::write));

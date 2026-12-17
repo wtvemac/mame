@@ -67,6 +67,19 @@ public:
 	static constexpr uint32_t FWH_C8_ENABLE = 1 <<  1;
 	static constexpr uint32_t FWH_C0_ENABLE = 1 <<  0;
 
+	// Reset control via 0xcf9
+	//
+	// Hard reset. From the spec:
+	// When this bit is set to 1 and bit 1 is set to 1 (indicating Hard Reset, not Soft Reset), and the RST_​CPU bit (bit 2) is written from 0 to 1, the PCH will do a full reset, including driving SLP_​S3#, SLP_​S4# and SLP_​S5# active (low) for at least 3 (and no more than 5) seconds.
+	// When this bit is set, it also causes the full power cycle (SLP_​S3/4/5# assertion) in response to SYSRESET#, PWROK#, and Watchdog timer reset sources.
+	static constexpr uint8_t RST_CNTL_FULL_RST = 1 << 3;
+	// Soft reset. From the spec:
+	// This bit will cause either a hard or soft reset to the CPU depending on the state of the SYS_​RST bit (bit 1 in this same register). The software will cause the reset by setting bit 2 from a 0 to a 1.
+	static constexpr uint8_t RST_CNTL_RST_CPU  = 1 << 2;
+	// From the spec:
+	// Ths bit determines the type of reset caused via RST_​CPU (bit 2 of this register). If SYS_​RST is 0 when RST_​CPU goes from 0 to 1, then the PCH will force INIT# active for 16 PCI clocks. If SYS_​RST is 1 when RST_​CPU goes from 0 to 1, then the PCH will force PCI reset active for about 1 ms, however the SLP_​S3#, SLP_​S4# and SLP_​S5# signals assertion is dependent on the value of the FULL_​RST (bit3 of this register).
+	static constexpr uint8_t RST_CNTL_SYS_RST  = 1 << 1;
+
 	// Firmware hub
 	static constexpr uint32_t FWH_REGISTER_SPACE_START = 0xff800000;
 	static constexpr uint32_t FWH_REGISTER_SPACE_END   = 0xffbfffff;
@@ -196,6 +209,9 @@ public:
 
 	void line_reset_w(int state) { m_hostcpu->set_input_line(INPUT_LINE_RESET, state); }
 	void line_a20_w(int state) { m_hostcpu->set_input_line(INPUT_LINE_A20, state); }
+
+	// Reset control register at @ I/O 0xcf9, reached through the northbridge
+	void reset_control_w(uint8_t data);
 
 	void pirq_w(offs_t offset, uint8_t state);
 
