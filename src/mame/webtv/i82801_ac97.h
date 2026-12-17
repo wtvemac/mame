@@ -93,6 +93,8 @@ public:
 	static constexpr uint16_t CODEC_CAP_3DSTEREO_MASK     = 0x001f << ac97_codec_device::CODEC_CAP_3DSTEREO_SHIFT;
 	static constexpr uint16_t CODEC_CAP_3DSTEREO_NONE     = 0x0000 << ac97_codec_device::CODEC_CAP_3DSTEREO_SHIFT;
 
+	static constexpr uint16_t CODEC_EX_CAP_VRA            = 1 << 0; // Variable rate PCM audio
+
 	// The 3d stereo id is vendor-specific
 
 	ac97_codec_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);

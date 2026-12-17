@@ -178,7 +178,7 @@ void stac9767_codec::nam_reset()
 	m_nam_regs[ac97_codec_device::NAM_REG_CAPABILITIES]    |= ac97_codec_device::CODEC_CAP_20BIT_ADC;
 	m_nam_regs[ac97_codec_device::NAM_REG_CAPABILITIES]    |= 0x001a << ac97_codec_device::CODEC_CAP_3DSTEREO_SHIFT;
 	
-	m_nam_regs[ac97_codec_device::NAM_REG_EX_CAPABILITIES]  = 0x0000;
+	m_nam_regs[ac97_codec_device::NAM_REG_EX_CAPABILITIES]  = ac97_codec_device::CODEC_EX_CAP_VRA;
 
 	stac9767_codec::sync_volume(ac97_codec_device::NAM_REG_MASTER_VOL);
 }
