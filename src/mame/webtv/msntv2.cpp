@@ -76,6 +76,10 @@ protected:
 
 private:
 
+	static constexpr offs_t NXT_ELF_START = 0x00400000; // Where NXT's Stage 2 loads and starts an ELF app
+
+	bool m_nxt_elf_flushed = false;
+
 	required_device<i386_device> m_maincpu;
 	required_device<i82830_host_device> m_mcu;
 	required_device<i82830_graphics_device> m_gfx;
@@ -135,6 +139,13 @@ private:
 void msntv2_state::device_resolve_objects()
 {
 	m_maincpu->drc_set_options((i386_device::I386DRC_FASTEST_OPTIONS | i386_device::I386DRC_SMC_CHECK_PVARI));
+
+	m_maincpu->drc_set_cache_flush_hook(msntv2_state::NXT_ELF_START, [this] ()
+	{
+		m_nxt_elf_flushed = !m_nxt_elf_flushed;
+
+		return m_nxt_elf_flushed;
+	});
 
 	const uint32_t PHYSICAL_RAM_SIZE = m_mcu->get_allocated_ram_size();
 
@@ -198,7 +209,7 @@ void msntv2_state::machine_start()
 
 void msntv2_state::machine_reset()
 {
-	//
+	m_nxt_elf_flushed = false;
 }
 
 void msntv2_state::configure_superio(device_t *device)

@@ -132,6 +132,21 @@ void i386_device::code_flush_cache()
 	}
 }
 
+void i386_device::drc_set_cache_flush_hook(offs_t pc, std::function<bool ()> hook)
+{
+	m_drc_cache_flush_hook_pc = pc;
+	m_drc_cache_flush_hook    = std::move(hook);
+
+	if (m_core != nullptr)
+		m_core->drc_cache_dirty = true;
+}
+
+void i386_device::drc_cache_flush_hook_cb()
+{
+	if (m_drc_cache_flush_hook && m_drc_cache_flush_hook())
+		m_core->drc_cache_dirty = true;
+}
+
 void i386_device::generate_invariant()
 {
 	try
@@ -510,6 +525,14 @@ bool i386_device::generate_sequence_instruction(compiler_state &ctx, uint32_t &p
 				page_offset = this_page;
 			}
 		}
+	}
+
+	if (m_drc_cache_flush_hook && !PAGE_MODE_ENABLED && ctx.cursor == m_drc_cache_flush_hook_pc)
+	{
+		drc_flush_cycles(ctx);
+		UML_CALLC(b, I386_CB(drc_cache_flush_hook_cb), this);
+		UML_CMP(b, uml::mem(&m_core->drc_cache_dirty), 0);
+		UML_EXHc(b, COND_NE, *m_cachefault, ctx.cursor);
 	}
 
 	if (debugger_enabled())

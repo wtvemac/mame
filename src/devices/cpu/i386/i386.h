@@ -11,6 +11,7 @@
 #include "softfloat3/source/include/softfloat.h"
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -85,6 +86,7 @@ public:
 		m_drc_uml.set_cache_size(bytes);
 	}
 	void     drc_set_options(uint32_t options);
+	void     drc_set_cache_flush_hook(offs_t pc, std::function<bool ()> hook);
 	uint32_t drc_get_options();
 	void     i386drc_add_fastram(offs_t start, offs_t end, bool readonly, void *base, uint32_t access_size = 0, const offs_t *excluded = nullptr, uint32_t excluded_count = 0, bool reg32_write_only = false, bool virtual_base = false);
 	void     i386drc_add_fastpaged(offs_t start, offs_t end, uint32_t *page_table, uint32_t page_table_mask, uint32_t page_index_base, uint32_t page_shift, uint32_t page_offset_mask, uint32_t page_valid_bit, uint32_t *ram_base, uint32_t ram_limit, uint32_t access_size = 0);
@@ -790,6 +792,9 @@ protected:
 	std::unordered_map<uint32_t, diag_ifallback_entry> m_diag_ifallback_alog;
 	std::time_t                                        m_last_ifallbackdiag_print;
 
+	offs_t                 m_drc_cache_flush_hook_pc = 0;
+	std::function<bool ()> m_drc_cache_flush_hook;
+
 	// DRC core
 	template <void (i386_device::*Fn)()> static void cfunc_run_interp(void *p);
 	template <void (i386_device::*Fn)()> static void cfunc_callback(void *p);
@@ -799,6 +804,7 @@ protected:
 	void           init_drc();
 	void           execute_run_drc();
 	void           code_flush_cache();
+	void           drc_cache_flush_hook_cb();
 	void           generate_invariant();
 	void           static_generate_entry_point(drcuml_block &b);
 	void           static_generate_nocode_handler(drcuml_block &b);
