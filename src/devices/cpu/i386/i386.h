@@ -993,6 +993,7 @@ protected:
 	bool drc_pri_groupFF_32(compiler_state &ctx);
 	bool drc_pri_groupFF_16(compiler_state &ctx);
 	bool drc_pri_nop(compiler_state &ctx);
+	bool drc_x0f_nop_rm(compiler_state &ctx);
 	// DRC IRQ operations
 	void static_generate_irq_deliver_protected_same_priv();
 	void static_generate_soft_int_deliver_protected();
@@ -1935,6 +1936,7 @@ protected:
 	void pentium_ud2();
 	void pentium_rsm();
 	void pentium_prefetch_m8();
+	void pentium_nop_rm();
 	void pentium_cmovo_r16_rm16();
 	void pentium_cmovo_r32_rm32();
 	void pentium_cmovno_r16_rm16();

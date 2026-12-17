@@ -855,3 +855,17 @@ bool i386_device::drc_pri_nop(compiler_state &ctx)
 
 	return true;
 }
+
+// ----------------------------------------------------------------------------
+// NOP r/m (Pentium Pro and later)
+// ----------------------------------------------------------------------------
+
+bool i386_device::drc_x0f_nop_rm(compiler_state &ctx)
+{
+	// Intel calls these "Hintable NOPs" it decodes the ModR/M and does nothing.
+	UML_NOP(ctx.block);
+
+	drc_record_cycles(ctx, CYCLES_NOP);
+
+	return true;
+}

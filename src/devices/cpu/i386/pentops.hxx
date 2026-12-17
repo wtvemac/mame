@@ -145,6 +145,19 @@ void i386_device::pentium_prefetch_m8()    // Opcode 0x0f 18
 	CYCLES(1+(ea & 1)); // TODO: correct cycle count
 }
 
+void i386_device::pentium_nop_rm() // Opcode 0x0f 19-1f
+{
+	uint8_t modrm = FETCH();
+	if (modrm < 0xc0)
+	{
+		uint32_t ea;
+		uint8_t segment;
+		modrm_to_EA(modrm, &ea, &segment);
+	}
+
+	CYCLES(CYCLES_NOP);
+}
+
 void i386_device::pentium_cmovo_r16_rm16()    // Opcode 0x0f 40
 {
 	uint16_t src;

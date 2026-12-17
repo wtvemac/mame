@@ -289,6 +289,13 @@ const i386_device::DRC_OPCODE i386_device::s_drc_opcode_table[] = {
 	// 0x16 falls back to the interpreter (MOVHPS/MOVLHPS)
 	// 0x17 falls back to the interpreter (MOVHPS)
 	// 0x18 falls back to the interpreter (PREFETCHNTA/PREFETCHT0/PREFETCHT1/PREFETCHT2)
+	{ 0x19, OP_2BYTE | OP_PPRO,    &i386_device::drc_x0f_nop_rm,          &i386_device::drc_x0f_nop_rm,         DRC_MODE0_RDY | DRC_NO_RSCR | DRC_CAN_OSZ_OV | DRC_HAS_MODRM                                 }, // NOP r/m (hintable NOP)
+	{ 0x1a, OP_2BYTE | OP_PPRO,    &i386_device::drc_x0f_nop_rm,          &i386_device::drc_x0f_nop_rm,         DRC_MODE0_RDY | DRC_NO_RSCR | DRC_CAN_OSZ_OV | DRC_HAS_MODRM                                 }, // NOP r/m (hintable NOP)
+	{ 0x1b, OP_2BYTE | OP_PPRO,    &i386_device::drc_x0f_nop_rm,          &i386_device::drc_x0f_nop_rm,         DRC_MODE0_RDY | DRC_NO_RSCR | DRC_CAN_OSZ_OV | DRC_HAS_MODRM                                 }, // NOP r/m (hintable NOP)
+	{ 0x1c, OP_2BYTE | OP_PPRO,    &i386_device::drc_x0f_nop_rm,          &i386_device::drc_x0f_nop_rm,         DRC_MODE0_RDY | DRC_NO_RSCR | DRC_CAN_OSZ_OV | DRC_HAS_MODRM                                 }, // NOP r/m (hintable NOP)
+	{ 0x1d, OP_2BYTE | OP_PPRO,    &i386_device::drc_x0f_nop_rm,          &i386_device::drc_x0f_nop_rm,         DRC_MODE0_RDY | DRC_NO_RSCR | DRC_CAN_OSZ_OV | DRC_HAS_MODRM                                 }, // NOP r/m (hintable NOP)
+	{ 0x1e, OP_2BYTE | OP_PPRO,    &i386_device::drc_x0f_nop_rm,          &i386_device::drc_x0f_nop_rm,         DRC_MODE0_RDY | DRC_NO_RSCR | DRC_CAN_OSZ_OV | DRC_HAS_MODRM                                 }, // NOP r/m (hintable NOP)
+	{ 0x1f, OP_2BYTE | OP_PPRO,    &i386_device::drc_x0f_nop_rm,          &i386_device::drc_x0f_nop_rm,         DRC_MODE0_RDY | DRC_NO_RSCR | DRC_CAN_OSZ_OV | DRC_HAS_MODRM                                 }, // NOP r/m (hintable NOP)
 	{ 0x20, OP_2BYTE | OP_I386,    &i386_device::drc_x0f_mov_r32_cr,      &i386_device::drc_x0f_mov_r32_cr,     DRC_MODE0_RDY | DRC_HAS_MODRM                                                                }, // MOV
 	// 0x21 falls back to the interpreter (MOV, from DR)
 	{ 0x22, OP_2BYTE | OP_I486,    &i386_device::drc_x0f_mov_cr_r32,      &i386_device::drc_x0f_mov_cr_r32,     DRC_MODE0_RDY | DRC_HAS_MODRM                                                                }, // MOV
