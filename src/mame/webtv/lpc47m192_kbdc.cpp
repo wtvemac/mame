@@ -146,6 +146,7 @@ void lpc47m192_kbdc_device::command_64w(offs_t offset, uint8_t data)
 
 		case lpc47m192_kbdc_device::KBDC_CMD_SELF_TEST:
 			lpc47m192_kbdc_device::reset_config_flags();
+			lpc47m192_kbdc_device::set_config_flags(lpc47m192_kbdc_device::KBDC_CONFIG_SYSTEM_FLAG);
 			lpc47m192_kbdc_device::enqueue_output(lpc47m192_kbdc_device::KBDC_SELF_TEST_PASSED);
 			break;
 
@@ -203,6 +204,7 @@ void lpc47m192_kbdc_device::command_64w(offs_t offset, uint8_t data)
 
 		case lpc47m192_kbdc_device::KBDC_CMD_PS2_MOUSE_TEST:
 			lpc47m192_kbdc_device::enqueue_output(lpc47m192_kbdc_device::KBDC_PS2_TEST_PASSED);
+			break;
 
 		case lpc47m192_kbdc_device::KBDC_CMD_PULSE_MIN ... lpc47m192_kbdc_device::KBDC_CMD_PULSE_MAX:
 			break;
@@ -425,6 +427,14 @@ void lpc47m192_kbdc_device::write_internal_ram(offs_t offset, uint8_t data)
 	offset &= (lpc47m192_kbdc_device::KBDC_RAM_SIZE - 1);
 
 	m_ram[offset] = data;
+
+	if(offset == lpc47m192_kbdc_device::KBDC_CONFIG_RAM_OFFSET)
+	{
+		if(data & lpc47m192_kbdc_device::KBDC_CONFIG_SYSTEM_FLAG)
+			m_status |= lpc47m192_kbdc_device::KBDC_STATUS_SELFTEST_PASS;
+		else
+			m_status &= ~lpc47m192_kbdc_device::KBDC_STATUS_SELFTEST_PASS;
+	}
 }
 
 TIMER_CALLBACK_MEMBER(lpc47m192_kbdc_device::buffer_check)
