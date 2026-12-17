@@ -812,66 +812,74 @@ uint32_t i82830_graphics_device::screen_update(screen_device &screen, bitmap_rgb
 {
 	auto profile = g_profiler.start(PROFILER_VIDEO);
 
-	uint32_t base = 0x00000000;
-	uint32_t screen_height = 480;
-	uint32_t screen_width = 640;
-	uint32_t stride = 0x400;
-
-	uint32_t virtual_addr = base;
-	uint32_t physical_addr = 0x00000000;
-	uint32_t stride_overflow = (stride - screen_width);
-
-	uint32_t* ram = m_mcu->get_ram_pointer();
-
-	for(uint32_t y = 0; y < screen_height; y++)
+	if(!(m_mm_block[i82830_graphics_device::MM_DISPLAY_PACNTR] & i82830_graphics_device::GFX_DSPCNTR_ENABLE))
 	{
-		uint32_t* line = &bitmap.pix(y);
+		bitmap.fill(rgb_t::black(), cliprect);
 
-		bool addr_dirty = true;
+		return 0;
+	}
+	else
+	{
+		uint32_t base = 0x00000000;
+		uint32_t screen_height = 480;
+		uint32_t screen_width = 640;
+		uint32_t stride = 0x400;
 
-		uint32_t pixels_copied = 0;
-		while(true)
+		uint32_t virtual_addr = base;
+		uint32_t physical_addr = 0x00000000;
+		uint32_t stride_overflow = (stride - screen_width);
+
+		uint32_t* ram = m_mcu->get_ram_pointer();
+
+		for(uint32_t y = 0; y < screen_height; y++)
 		{
-			if(addr_dirty)
+			uint32_t* line = &bitmap.pix(y);
+
+			bool addr_dirty = true;
+
+			uint32_t pixels_copied = 0;
+			while(true)
 			{
-				physical_addr = i82830_graphics_device::gtt_lookup(
-					virtual_addr
-				);
+				if(addr_dirty)
+				{
+					physical_addr = i82830_graphics_device::gtt_lookup(
+						virtual_addr
+					);
 
-				if(physical_addr == i82830_graphics_device::MM_GTT_PAGE_INVALID)
+					if(physical_addr == i82830_graphics_device::MM_GTT_PAGE_INVALID)
+						break;
+
+					addr_dirty = false;
+				}
+
+				// Try to copy all pixels as long as we don't reach the page boundry (in this case we'd need to copy up to the page boundry then to another page lookup for the next page)
+				uint32_t page_offset = virtual_addr & i82830_graphics_device::MM_GTT_PAGE_ADDR32_SIZE_MASK;
+				uint32_t pixels_to_copy = std::min({
+					(i82830_graphics_device::MM_GTT_PAGE_ADDR32_SIZE - page_offset), 
+					(screen_width - pixels_copied)
+				});
+
+				memcpy(line, &ram[physical_addr], pixels_to_copy << 2);
+
+				virtual_addr  += pixels_to_copy;
+				physical_addr += pixels_to_copy;
+
+				line          += pixels_to_copy;
+
+				pixels_copied += pixels_to_copy;
+
+				if(pixels_copied < screen_width)
+					addr_dirty = true;
+				else
 					break;
-
-				addr_dirty = false;
 			}
 
-			// Try to copy all pixels as long as we don't reach the page boundry (in this case we'd need to copy up to the page boundry then to another page lookup for the next page)
-			uint32_t page_offset = virtual_addr & i82830_graphics_device::MM_GTT_PAGE_ADDR32_SIZE_MASK;
-			uint32_t pixels_to_copy = std::min({
-				(i82830_graphics_device::MM_GTT_PAGE_ADDR32_SIZE - page_offset), 
-				(screen_width - pixels_copied)
-			});
-
-			memcpy(line, &ram[physical_addr], pixels_to_copy << 2);
-
-			virtual_addr  += pixels_to_copy;
-			physical_addr += pixels_to_copy;
-
-			line          += pixels_to_copy;
-
-			pixels_copied += pixels_to_copy;
-
-			if(pixels_copied < screen_width)
-				addr_dirty = true;
-			else
-				break;
+			virtual_addr += stride_overflow;
 		}
 
-		virtual_addr += stride_overflow;
+		//return m_svga->screen_update(screen, bitmap, cliprect);
+		return 0;
 	}
-
-	//return m_svga->screen_update(screen, bitmap, cliprect);
-
-	return 0;
 }
 
 void i82830_graphics_device::set_connected_pirq(uint8_t legacy_interrupt_pin, uint8_t pirq_pin)

@@ -76,7 +76,7 @@ public:
 	static constexpr uint32_t GFX_DSPCNTR_LINE_DOUBLE_MASK      = 3 << 20;
 	static constexpr uint32_t GFX_DSPCNTR_LINE_DOUBLE           = 1 << 20;
 	// This value is needed for the MSNTV2 to boot and not complain
-	static constexpr uint32_t GFX_DSPCNTR_DEFAULT               = i82830_graphics_device::GFX_DSPCNTR_FORMAT_BGRX888 | i82830_graphics_device::GFX_DSPCNTR_LINE_DOUBLE;
+	static constexpr uint32_t GFX_DSPCNTR_DEFAULT               = i82830_graphics_device::GFX_DSPCNTR_ENABLE | i82830_graphics_device::GFX_DSPCNTR_FORMAT_BGRX888 | i82830_graphics_device::GFX_DSPCNTR_LINE_DOUBLE;
 
 	static constexpr uint32_t MM_SIZE                     = 0x80000; // 512kB
 
