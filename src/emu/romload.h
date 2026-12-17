@@ -482,6 +482,7 @@ private:
 			chd_file &diff_chd);
 	void process_disk_entries(
 			search_paths searchpath,
+			u8 bios,
 			std::string_view regiontag,
 			const rom_entry *romp,
 			std::function<const rom_entry * ()> next_parent,

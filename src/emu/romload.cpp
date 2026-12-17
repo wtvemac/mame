@@ -1166,6 +1166,7 @@ std::error_condition rom_load_manager::open_disk_diff(
 
 void rom_load_manager::process_disk_entries(
 		search_paths searchpath,
+		u8 bios,
 		std::string_view regiontag,
 		rom_entry const *romp,
 		std::function<rom_entry const * ()> next_parent,
@@ -1182,8 +1183,8 @@ void rom_load_manager::process_disk_entries(
 	// loop until we hit the end of this region
 	for ( ; !ROMENTRY_ISREGIONEND(romp); romp++)
 	{
-		// handle files
-		if (ROMENTRY_ISFILE(romp))
+		// handle files, skipping disks that belong to a different system BIOS
+		if (ROMENTRY_ISFILE(romp) && (!ROM_GETBIOSFLAGS(romp) || (ROM_GETBIOSFLAGS(romp) == bios)))
 		{
 			auto chd(std::make_unique<open_chd>(regiontag));
 			std::error_condition err;
@@ -1462,7 +1463,7 @@ void rom_load_manager::load_software_part_region(device_t &device, software_list
 					next_parent = [] () { return nullptr; };
 				open_parent = open_parent_disk(machine().options(), { std::cref(swsearch), std::cref(disksearch) }, next_parent);
 			}
-			process_disk_entries({ std::cref(swsearch), std::cref(disksearch) }, regiontag, region + 1, next_parent, open_parent);
+			process_disk_entries({ std::cref(swsearch), std::cref(disksearch) }, 0, regiontag, region + 1, next_parent, open_parent);
 		}
 	}
 
@@ -1539,7 +1540,7 @@ void rom_load_manager::process_region_list()
 						next_parent = next_parent_device(device, machine().options());
 					open_parent = open_parent_disk(machine().options(), { std::cref(searchpath) }, next_parent);
 				}
-				process_disk_entries({ std::cref(searchpath) }, regiontag, region + 1, next_parent, open_parent);
+				process_disk_entries({ std::cref(searchpath) }, device.system_bios(), regiontag, region + 1, next_parent, open_parent);
 			}
 		}
 	}

@@ -200,6 +200,7 @@ constexpr char f_dtd_string[] =
 		"\t\t\t<!ATTLIST disk name CDATA #REQUIRED>\n"
 		"\t\t\t<!ATTLIST disk sha1 CDATA #IMPLIED>\n"
 		"\t\t\t<!ATTLIST disk merge CDATA #IMPLIED>\n"
+		"\t\t\t<!ATTLIST disk bios CDATA #IMPLIED>\n"
 		"\t\t\t<!ATTLIST disk region CDATA #IMPLIED>\n"
 		"\t\t\t<!ATTLIST disk index CDATA #IMPLIED>\n"
 		"\t\t\t<!ATTLIST disk writable (yes|no) \"no\">\n"
@@ -1139,11 +1140,10 @@ void output_rom(std::ostream &out, machine_config &config, driver_list const *dr
 				continue;
 
 			// BIOS ROMs only apply to BIOSes
-			// FIXME: disk images associated with a system BIOS will never be listed
 			u32 const biosno(ROM_GETBIOSFLAGS(rom));
-			if ((type::BIOS == pass) != bool(biosno))
+			if (!is_disk && ((type::BIOS == pass) != bool(biosno)))
 				continue;
-			char const *const bios_name((!is_disk && biosno) ? get_biosname(rom) : nullptr);
+			char const *const bios_name(biosno ? get_biosname(rom) : nullptr);
 
 			// if we have a valid ROM and we are a clone, see if we can find the parent ROM
 			util::hash_collection const hashes(rom->hashdata);
