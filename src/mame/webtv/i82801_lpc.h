@@ -67,6 +67,19 @@ public:
 	static constexpr uint32_t FWH_C8_ENABLE = 1 <<  1;
 	static constexpr uint32_t FWH_C0_ENABLE = 1 <<  0;
 
+	// Firmware hub
+	static constexpr uint32_t FWH_REGISTER_SPACE_START = 0xff800000;
+	static constexpr uint32_t FWH_REGISTER_SPACE_END   = 0xffbfffff;
+	static constexpr uint32_t FWH_WINDOW_SIZE          = 0x80000; // Each idsel maps a 512kB window
+	static constexpr uint32_t FWH_BLOCK_SHIFT          = 16; // 64kB blocks, size is from the old 16-bit days that can only address 64kB of memory
+	static constexpr uint32_t FWH_BLOCK_COUNT          = 16;
+	static constexpr uint32_t FWH_BLOCK_LOCK_OFFSET    = 0x0002;
+	static constexpr uint32_t FWH_BLOCK_LOCK_MASK      = 0xff << ((i82801_lpc_device::FWH_BLOCK_LOCK_OFFSET & 3) << 3);
+	static constexpr uint32_t FWH_BLOCK_LOCK_SHIFT     = (i82801_lpc_device::FWH_BLOCK_LOCK_OFFSET & 3) << 3;
+	static constexpr uint8_t  FWH_BLOCK_LOCK_WRITE     = 1 << 0;
+	static constexpr uint8_t  FWH_BLOCK_LOCK_DOWN      = 1 << 1;
+	static constexpr uint8_t  FWH_BLOCK_LOCK_READ      = 1 << 2;
+
 	static constexpr uint32_t GCNTL_PCPCIB_SEL  = 1 << 25;
 	static constexpr uint32_t GCNTL_HIDE_ISA    = 1 << 24;
 	static constexpr uint32_t GCNTL_FERR_MUX_EN = 1 << 21;
@@ -301,6 +314,8 @@ private:
 	bool m_apic_local_en;
 	uint8_t m_apic_svec;
 
+	uint8_t m_fwh_block_lock[i82801_lpc_device::FWH_BLOCK_COUNT];
+
 	void set_default_values();
 
 	void misc_map(address_map &map);
@@ -353,6 +368,8 @@ private:
 	void post_code_w(uint8_t data);
 	void update_sound();
 	void map_bios(address_space *memory_space, uint32_t start, uint32_t end, int idsel);
+	template <uint32_t Window> uint32_t fwh_register_r(offs_t offset, uint32_t mem_mask);
+	template <uint32_t Window> void fwh_register_w(offs_t offset, uint32_t data, uint32_t mem_mask);
 
 	//
 	// configuration space registers

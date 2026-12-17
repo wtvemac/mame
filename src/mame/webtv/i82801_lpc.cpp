@@ -173,6 +173,7 @@ void i82801_lpc_device::set_default_values()
 	m_apic_xio_en = false;
 	m_apic_local_en = false;
 	m_apic_svec = 0x00;
+	std::fill(std::begin(m_fwh_block_lock), std::end(m_fwh_block_lock), i82801_lpc_device::FWH_BLOCK_LOCK_WRITE);
 }
 
 void i82801_lpc_device::reset_all_mappings()
@@ -857,9 +858,60 @@ void i82801_lpc_device::map_bios(address_space *memory_space, uint32_t start, ui
 {
 	// Ignore idsel, a16 inversion for now
 	uint32_t mask = m_bios_region->bytes() - 1;
-	// Using RAM because coreboot wants to write to a blank porition of flash to load up FILO
-	memory_space->install_ram(start, end, m_bios_region->base() + (start & mask));
-	//memory_space->install_rom(start, end, m_bios_region->base() + (start & mask));
+
+	if(start >= i82801_lpc_device::FWH_REGISTER_SPACE_START && end <= i82801_lpc_device::FWH_REGISTER_SPACE_END)
+	{
+		// Firmware hub register space
+		if(start & i82801_lpc_device::FWH_WINDOW_SIZE)
+			memory_space->install_readwrite_handler(start, end,
+				read32s_delegate(*this, FUNC(i82801_lpc_device::fwh_register_r<i82801_lpc_device::FWH_WINDOW_SIZE>)),
+				write32s_delegate(*this, FUNC(i82801_lpc_device::fwh_register_w<i82801_lpc_device::FWH_WINDOW_SIZE>)));
+		else
+			memory_space->install_readwrite_handler(start, end,
+				read32s_delegate(*this, FUNC(i82801_lpc_device::fwh_register_r<0>)),
+				write32s_delegate(*this, FUNC(i82801_lpc_device::fwh_register_w<0>)));
+	}
+	else
+	{
+		// Using RAM because coreboot wants to write to a blank porition of flash to load up FILO
+		memory_space->install_ram(start, end, m_bios_region->base() + (start & mask));
+	}
+}
+
+template <uint32_t Window>
+uint32_t i82801_lpc_device::fwh_register_r(offs_t offset, uint32_t mem_mask)
+{
+	uint32_t address = (Window + (offset << 2)) & (m_bios_region->bytes() - 1);
+	uint32_t data = reinterpret_cast<uint32_t *>(m_bios_region->base())[address >> 2];
+
+	if((address & 0xfffc) == (i82801_lpc_device::FWH_BLOCK_LOCK_OFFSET & ~3))
+	{
+		uint8_t lock = m_fwh_block_lock[(address >> i82801_lpc_device::FWH_BLOCK_SHIFT) & (i82801_lpc_device::FWH_BLOCK_COUNT - 1)];
+
+		data = (data & ~i82801_lpc_device::FWH_BLOCK_LOCK_MASK) | (lock << i82801_lpc_device::FWH_BLOCK_LOCK_SHIFT);
+	}
+
+	return data;
+}
+
+template <uint32_t Window>
+void i82801_lpc_device::fwh_register_w(offs_t offset, uint32_t data, uint32_t mem_mask)
+{
+	uint32_t address = (Window + (offset << 2)) & (m_bios_region->bytes() - 1);
+	uint32_t *word = reinterpret_cast<uint32_t *>(m_bios_region->base()) + (address >> 2);
+
+	if((address & 0xfffc) == (i82801_lpc_device::FWH_BLOCK_LOCK_OFFSET & ~3) && (mem_mask & i82801_lpc_device::FWH_BLOCK_LOCK_MASK))
+	{
+		uint8_t &lock = m_fwh_block_lock[(address >> i82801_lpc_device::FWH_BLOCK_SHIFT) & (i82801_lpc_device::FWH_BLOCK_COUNT - 1)];
+
+		// Lock stays until reset
+		if(!(lock & i82801_lpc_device::FWH_BLOCK_LOCK_DOWN))
+			lock = (data & i82801_lpc_device::FWH_BLOCK_LOCK_MASK) >> i82801_lpc_device::FWH_BLOCK_LOCK_SHIFT;
+
+		mem_mask &= ~i82801_lpc_device::FWH_BLOCK_LOCK_MASK;
+	}
+
+	*word = (*word & ~mem_mask) | (data & mem_mask);
 }
 
 uint32_t i82801_lpc_device::pmbase_r()
