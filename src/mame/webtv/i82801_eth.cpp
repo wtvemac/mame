@@ -581,13 +581,19 @@ void i82801_eth_device::phy_state_write(offs_t phy_offset, offs_t reg_offset, ui
 
 void i82801_eth_device::full_controller_reset()
 {
-	bool link_established = (m_csr_sts & i82801_eth_device::GENERAL_STATUS_LINK_EN);
-
 	status = 0x0290;
 	m_csr_membase = i82801_eth_device::DEFAULT_CSR_MEM_BASE;
 	m_csr_iobase = i82801_eth_device::DEFAULT_CSR_IO_BASE;
+	m_pm_csr = 0x0000;
 
 	// subsystem_id set from eeprom
+
+	i82801_eth_device::software_controller_reset();
+}
+
+void i82801_eth_device::software_controller_reset()
+{
+	bool link_established = (m_csr_sts & i82801_eth_device::GENERAL_STATUS_LINK_EN);
 
 	m_csr_scb_sts = 0x0000;
 	m_pending_irq_mask = 0x0000;
@@ -601,7 +607,6 @@ void i82801_eth_device::full_controller_reset()
 	m_csr_pmdr = 0x00;
 	m_csr_cntl = 0x00;
 	m_csr_sts = 0x00;
-	m_pm_csr = 0x0000;
 	m_mutlicast_table = 0x0000000000000000;
 	m_otheria_table = 0x0000000000000000;
 
@@ -773,12 +778,16 @@ void i82801_eth_device::csr_port_w(uint32_t data)
 	uint32_t port_pointer = m_csr_port & i82801_eth_device::PORT_POINTER_ADDR_MASK;
 	uint8_t port_function = m_csr_port & i82801_eth_device::PORT_FUNC_MASK;
 
-	// EMAC(NOTE): Full reset disabled here, seems to error in WinCE. Some values must not reset.
-
 	switch(port_function)
 	{
 		case i82801_eth_device::PORT_FUNC_SW_RESET:
-			//i82801_eth_device::full_controller_reset();
+			i82801_eth_device::software_controller_reset();
+
+			i82801_eth_device::set_ru_state(ru_state_t::RU_IDLE);
+			m_await_irq_timer->enable(false);
+			m_await_irq_timer->reset();
+			i82801_eth_device::set_irq(0xff00, CLEAR_LINE);
+
 			m_csr_port = 0;
 			break;
 

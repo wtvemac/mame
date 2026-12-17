@@ -709,6 +709,7 @@ private:
 	void phy_state_write(offs_t phy_offset, offs_t reg_offset, uint16_t data);
 
 	void full_controller_reset();
+	void software_controller_reset();
 	void partial_controller_reset();
 
 	uint32_t csr_membase_r();

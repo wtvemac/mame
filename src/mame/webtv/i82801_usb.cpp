@@ -43,8 +43,13 @@ void i82801_usb_uhci_device::device_reset()
 void i82801_usb_uhci_device::set_default_values()
 {
 	m_usb_iobase = i82801_usb_uhci_device::DEFAULT_USB_IO_BASE;
+	hc_reset();
+}
+
+void i82801_usb_uhci_device::hc_reset()
+{
 	m_usb_cmd = 0x0000;
-	m_usb_sts = 0x0020;
+	m_usb_sts = i82801_usb_uhci_device::USB_UHCI_STS_HCHALTED;
 	m_usb_intr = 0x0000;
 	m_usb_frnum = 0x0000;
 	m_usb_frbaseadd = 0x00000000;
@@ -138,7 +143,19 @@ uint16_t i82801_usb_uhci_device::usb_cmd_r()
 
 void i82801_usb_uhci_device::usb_cmd_w(uint16_t data)
 {
-	m_usb_cmd = data;
+	if(data & i82801_usb_uhci_device::USB_UHCI_CMD_HCRESET)
+	{
+		hc_reset();
+	}
+	else
+	{
+		m_usb_cmd = data & i82801_usb_uhci_device::USB_UHCI_CMD_WMASK;
+
+		if(m_usb_cmd & i82801_usb_uhci_device::USB_UHCI_CMD_RS)
+			m_usb_sts &= (~i82801_usb_uhci_device::USB_UHCI_STS_HCHALTED);
+		else
+			m_usb_sts |= i82801_usb_uhci_device::USB_UHCI_STS_HCHALTED;
+	}
 }
 
 uint16_t i82801_usb_uhci_device::usb_sts_r()
@@ -148,7 +165,7 @@ uint16_t i82801_usb_uhci_device::usb_sts_r()
 
 void i82801_usb_uhci_device::usb_sts_w(uint16_t data)
 {
-	m_usb_sts &= (~data);
+	m_usb_sts &= (~(data & i82801_usb_uhci_device::USB_UHCI_STS_W1C));
 }
 
 uint16_t i82801_usb_uhci_device::usb_ier_r()
@@ -199,7 +216,7 @@ uint16_t i82801_usb_uhci_device::usb_portsc0_r()
 
 void i82801_usb_uhci_device::usb_portsc0_w(uint16_t data)
 {
-	m_usb_portsc0 = data;
+	m_usb_portsc0 = portsc_w(m_usb_portsc0, data);
 }
 
 uint16_t i82801_usb_uhci_device::usb_portsc1_r()
@@ -209,7 +226,15 @@ uint16_t i82801_usb_uhci_device::usb_portsc1_r()
 
 void i82801_usb_uhci_device::usb_portsc1_w(uint16_t data)
 {
-	m_usb_portsc1 = data;
+	m_usb_portsc1 = portsc_w(m_usb_portsc1, data);
+}
+
+uint16_t i82801_usb_uhci_device::portsc_w(uint16_t current, uint16_t data)
+{
+	uint16_t ro = current & ~(i82801_usb_uhci_device::USB_UHCI_PORTSC_WMASK | i82801_usb_uhci_device::USB_UHCI_PORTSC_W1C);
+	uint16_t w1c = current & i82801_usb_uhci_device::USB_UHCI_PORTSC_W1C & ~data;
+
+	return ro | w1c | (data & i82801_usb_uhci_device::USB_UHCI_PORTSC_WMASK);
 }
 
 i82801_usb_ehci_device::i82801_usb_ehci_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock, uint32_t main_id, uint32_t revision)

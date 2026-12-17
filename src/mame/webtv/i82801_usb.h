@@ -23,6 +23,19 @@ public:
 
 	static constexpr uint32_t DEFAULT_USB_IO_BASE  = i82801_usb_uhci_device::USB_BASE_IS_IO;
 
+	static constexpr uint16_t USB_UHCI_CMD_RS      = 1 << 0; // Run/Stop
+	static constexpr uint16_t USB_UHCI_CMD_HCRESET = 1 << 1; // Host controller reset then hardware clears it
+	static constexpr uint16_t USB_UHCI_CMD_GRESET  = 1 << 2; // Global reset then software clears it
+	static constexpr uint16_t USB_UHCI_CMD_WMASK   = 0x00ff;
+
+	static constexpr uint16_t USB_UHCI_STS_HCHALTED = 1 << 5;
+	static constexpr uint16_t USB_UHCI_STS_W1C      = 0x001f;
+
+	static constexpr uint16_t USB_UHCI_PORTSC_CSC   = 1 << 1; // Connect status change
+	static constexpr uint16_t USB_UHCI_PORTSC_PEDC  = 1 << 3; // Port enable/disable change
+	static constexpr uint16_t USB_UHCI_PORTSC_W1C   = USB_UHCI_PORTSC_CSC | USB_UHCI_PORTSC_PEDC;
+	static constexpr uint16_t USB_UHCI_PORTSC_WMASK = 0x1244;
+
 	i82801_usb_uhci_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock, uint32_t main_id = 0x808624c2, uint32_t revision = 0x00);
 
 	virtual bool remap_scope_is_local() const override { return true; }
@@ -58,6 +71,8 @@ private:
 	uint16_t m_usb_portsc1;
 
 	void set_default_values();
+	void hc_reset();
+	uint16_t portsc_w(uint16_t current, uint16_t data);
 
 	void io_map(address_map &map);
 
