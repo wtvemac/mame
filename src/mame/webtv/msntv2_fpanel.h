@@ -19,11 +19,21 @@ class pic12f629_irkbd_device : public pc_keyboard_device, public device_nvram_in
 
 public:
 
-	// ID/VER min is 0x010d. ID below was from a RM4100 box
+	// There's a PIC 12f629 microcontroller on the MSNTV2 that translates signal from an IR receiver to PS/2 keyboard codes.
+	// There's one side of the PIC connected to the parallel port for programming/updating and the other on the PS/2 port.
+	// MSNTV2's WinCE is configured with a special MSNTV2 keyboard layout to handle the keypresses.
+
+	// The MSNTV's PIC isn't emulated in MAME. Software is tricked into thinking the PIC exists and is on the latest version.
+	// The data for the PIC flash is stored in a "pci_1f.0_lpcbus_slot0_pport_msntv2_fpanel_irkbd" file.
+
+	// During boot the PIC code ID/version is checked by the BIOS over the parallel port. It needs to be >= 0x0 0x1 0x0 0xd.
+	// Then it's checked again in WinCE. It needs to be >= 0x0 0x1 0x1 0x8 per MSNTV2 WinCE version 5.6.7021.
+	// The ID/version below was selected so the last MSNTV2 WinCE version doesn't trigger a PIC code update.
+	// The actual PIC code is embedded in the MSNTV2 BIOS (0x0 0x1 0x0 0xd) and in a drm629.HEX file in NK.BIN (0x0 0x1 0x1 0x8 for 5.6.7021) using HEX encoding.
 	static constexpr uint16_t CONFIG_USER_ID0  = 0x0000;
-	static constexpr uint16_t CONFIG_USER_ID1  = 0x0001; // older 0x0001 from stored code in BIOS
-	static constexpr uint16_t CONFIG_USER_ID2  = 0x0001; // older 0x0000 from stored code in BIOS
-	static constexpr uint16_t CONFIG_USER_ID3  = 0x0008; // older 0x000d from stored code in BIOS
+	static constexpr uint16_t CONFIG_USER_ID1  = 0x0001;
+	static constexpr uint16_t CONFIG_USER_ID2  = 0x0001;
+	static constexpr uint16_t CONFIG_USER_ID3  = 0x0008;
 
 	static constexpr uint16_t CONFIG_SETTINGS  = 0x014c;
 	static constexpr uint16_t CONFIG_DEVICE_ID = 0x3e00;
