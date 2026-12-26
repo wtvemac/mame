@@ -57,7 +57,7 @@ void fud_asic_device::device_reset()
 	pci_device::device_reset();
 
 	m_cfg_0040 = 0x0;
-	m_gpio_out = m_my_shows_active_low ? GPIO_MY_SHOWS_LED : 0;
+	m_gpio_out = (m_myshowsled_gpio_type == fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_LO) ? GPIO_MY_SHOWS_LED : 0;
 	m_gpio_in = 0x0;
 	m_gpio_in_ints = 0x0;
 	m_gpio_intenable = 0x0;
@@ -146,10 +146,25 @@ TIMER_CALLBACK_MEMBER(fud_asic_device::set_tuner_lock)
 
 void fud_asic_device::check_gpio_out()
 {
-	if(((m_gpio_out & GPIO_MY_SHOWS_LED) != 0) != m_my_shows_active_low)
-		m_utvmyshows_led = 2;
-	else
-		m_utvmyshows_led = 1;
+	const bool myshowsled_is_hi = ((m_gpio_out & GPIO_MY_SHOWS_LED) != 0);
+
+	switch (m_myshowsled_gpio_type)
+	{
+		case fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_HI:
+			m_utvmyshows_led = (myshowsled_is_hi) ? myshowsled_layout_state_t::MYSHOWSLED_ON : myshowsled_layout_state_t::MYSHOWSLED_OFF;
+			break;
+
+		case fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_LO:
+			m_utvmyshows_led = (myshowsled_is_hi) ? myshowsled_layout_state_t::MYSHOWSLED_OFF : myshowsled_layout_state_t::MYSHOWSLED_ON;
+			break;
+
+		case fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_DISABLED:
+		default:
+			// Removes LED from layout otherwise
+			m_utvmyshows_led = myshowsled_layout_state_t::MYSHOWSLED_HIDDEN;
+			break;
+}
+
 }
 
 void fud_asic_device::set_gpio_irq(uint32_t mask, int state)

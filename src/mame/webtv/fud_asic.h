@@ -32,11 +32,25 @@ public:
 	// "My Shows" or blue recording indicator
 	static constexpr uint32_t GPIO_MY_SHOWS_LED = 1 <<  4;
 
+	enum myshowsled_layout_state_t : uint8_t
+	{
+		MYSHOWSLED_HIDDEN = 0,
+		MYSHOWSLED_OFF    = 1,
+		MYSHOWSLED_ON     = 2
+	};
+
+	enum myshowsled_gpio_type_t : uint8_t
+	{
+		MYSHOWSLED_BIT_DISABLED  = 0,
+		MYSHOWSLED_BIT_ACTIVE_LO = 1,
+		MYSHOWSLED_BIT_ACTIVE_HI = 2
+	};
+
 	fud_asic_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0, uint32_t main_id = 0x14148020, uint32_t revision = 0x00);
 
 	auto ca_card_present_callback() { return m_ca_card_present.bind(); }
 
-	void set_my_shows_active_low(bool active_low) { m_my_shows_active_low = active_low; }
+	void set_my_shows_gpio_type(myshowsled_gpio_type_t myshowsled_gpio_type) { m_myshowsled_gpio_type = myshowsled_gpio_type; }
 	void set_usb_irq(int state);
 
 protected:
@@ -125,7 +139,7 @@ private:
 	devcb_read_line m_ca_card_present;
 
 	output_finder<> m_utvmyshows_led;
-	bool m_my_shows_active_low = false;
+	myshowsled_gpio_type_t m_myshowsled_gpio_type = myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_HI;
 
 	std::unique_ptr<uint32_t[]> m_tp_regs;
 	tp_dma_state m_tp_dma[TP_PROC_COUNT * TP_DMA_COUNT];
