@@ -70,6 +70,33 @@ protected:
 
 DECLARE_DEVICE_TYPE(BT827, bt827_decoder_device)
 
+// This is used on the US-HWD (Hollywood) PVR boxes and approm names this "Hubby" and interfaces with it using Hubby.dll
+// Seems to be based on Samsung KS0127 but may be an unreleased name since the KS0127 datasheet mentions May 2000 (and the planned release of US-HWD is "March 2000").
+// The connection to KS0127 comes from the fact the I2C address and registers line up with the Linux driver for KS0127.
+class hwd_hubby_device : public wtvvidstream_device_base
+{
+
+public:
+
+	static constexpr uint32_t DEC_REGS_SIZE = 0x100;
+
+	hwd_hubby_device(const machine_config &mconfig, const char *tag, device_t *owner, u16 iic_address, uint32_t clock = 0);
+
+protected:
+
+	virtual void device_start() override ATTR_COLD;
+	virtual void device_reset() override ATTR_COLD;
+
+	virtual u8 read_data(u16 offset) override;
+	virtual void write_data(u16 offset, u8 data) override;
+
+private:
+
+	uint8_t m_reg[hwd_hubby_device::DEC_REGS_SIZE];
+
+};
+
+DECLARE_DEVICE_TYPE(HWD_HUBBY, hwd_hubby_device)
 
 class saa71786_encoder_device : public wtvvidstream_device_base
 {

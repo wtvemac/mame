@@ -16,6 +16,7 @@
 #include "solo_asic.h"
 #include "han_asic.h"
 #include "fud_asic.h"
+#include "hwd_avc.h"
 #include "utv_pci_host.h"
 #include "utv_ohci.h"
 #include "wtvdbg.h"
@@ -102,6 +103,7 @@ public:
 		FUD               = 0x00080000,
 		USB               = 0x00100000,
 		PEKOE             = 0x00200000,
+		HWD_AVC           = 0x00400000,
 		BANK0_IS_DIAG     = 0x10000000,
 		BANK0_IS_BFE      = 0x20000000,
 		CUSTOM_ADDRMAP    = 0x80000000
@@ -136,6 +138,8 @@ public:
 		m_cx24110_tun1(*this, "cx24110_tun1"),
 		m_bt827_in(*this, "bt827_in"),
 		m_bt835_in(*this, "bt835_in"),
+		m_hwd_mpegenc(*this, "hwd_mpegenc"),
+		m_hwd_hubby(*this, "hwd_hubby"),
 		m_pekoe(*this, "pekoe"),
 		m_wtvport(*this, "wtvport"),
 		m_pointer(*this, "pointer")
@@ -154,6 +158,7 @@ public:
 	void webtv2_newclsc(machine_config& config);
 	void webtv2_estar(machine_config& config);
 	void webtv2_utv(machine_config& config);
+	void webtv2_hwd(machine_config& config);
 	void webtv2_utvdev1(machine_config& config);
 
 protected:
@@ -195,6 +200,9 @@ private:
 
 	optional_device<bt827_decoder_device> m_bt827_in;
 	optional_device<bt835_decoder_device> m_bt835_in;
+
+	optional_device<hwd_mpegenc_device> m_hwd_mpegenc;
+	optional_device<hwd_hubby_device> m_hwd_hubby;
 
 	optional_device<wtvdbg_pekoe_device> m_pekoe;
 
@@ -312,7 +320,7 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	m_chip_id = chip_id;
 	m_device_config = device_config;
 
-	bool is_utv = ((m_device_config & webtv2_state::DTV01_SAT_TUNER) != 0x00 || (m_device_config & webtv2_state::DTV02_SAT_TUNER) != 0x00);
+	bool is_utv = ((m_device_config & webtv2_state::FUD) != 0x00);
 
 	config.set_default_layout(layout_webtv);
 
@@ -445,6 +453,12 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	if (m_device_config & webtv2_state::BT835_MEDIA_IN)
 		BT835(config, m_bt835_in, 0x88);
 
+	if (m_device_config & webtv2_state::HWD_AVC)
+	{
+		HWD_MPEGENC(config, m_hwd_mpegenc);
+		HWD_HUBBY(config, m_hwd_hubby, 0xd8);
+	}
+
 	DS2401(config, m_serial_id, 0);
 
 	I2C_24C01(config, m_nvram, 0);
@@ -571,6 +585,9 @@ void webtv2_state::base_addrmap(address_map &map)
 		map(0x10000cf0, 0x10000cff).m(m_pcihost, FUNC(utv_pci_host_device::config_access_map));
 	}
 
+	if (m_device_config & webtv2_state::HWD_AVC)
+		map(hwd_mpegenc_device::DEFAULT_BUS_BASE, hwd_mpegenc_device::DEFAULT_BUS_BASE + (hwd_mpegenc_device::DEFAULT_BUS_SIZE - 1)).m(m_hwd_mpegenc, FUNC(hwd_mpegenc_device::map));
+
 	if (m_flash_size > 0)
 	{
 		if (m_device_config & webtv2_state::BANK0_IS_DIAG)
@@ -604,7 +621,7 @@ void webtv2_state::device_resolve_objects()
 	game_driver driver = machine().system();
 
 	uint32_t drcopts = MIPS3DRC_FASTEST_OPTIONS;
-	if(strcmp(driver.name, "wtv2utv") != 0 && strcmp(driver.name, "wtv2uvd") != 0)
+	if(strcmp(driver.name, "wtv2utv") != 0 && strcmp(driver.name, "wtv2hwd") != 0 && strcmp(driver.name, "wtv2uvd") != 0)
 		drcopts |= MIPS3DRC_INVARIANT_FASTRAM | MIPS3DRC_SMC_CHECK_PVARI;
 	else if(strcmp(driver.name, "wtv2wld") != 0)
 		drcopts |= MIPS3DRC_SMC_CHECK_PVARI;
@@ -862,7 +879,7 @@ void webtv2_state::machine_start()
 {
 	m_reset_count = 0x00000000;
 
-	if (strcmp(machine().system().name, "wtv2utv") == 0 || strcmp(machine().system().name, "wtv2uvd") == 0)
+	if (strcmp(machine().system().name, "wtv2utv") == 0 || strcmp(machine().system().name, "wtv2hwd") == 0 || strcmp(machine().system().name, "wtv2uvd") == 0)
 	{
 		m_utv_wince_scan = timer_alloc(FUNC(webtv2_state::utv_wince_scan), this);
 
@@ -881,7 +898,7 @@ void webtv2_state::machine_reset()
 
 	game_driver driver = machine().system();
 
-	if (m_reset_count <= 3 && (strcmp(driver.name, "wtv2utv") == 0 || strcmp(driver.name, "wtv2uvd") == 0))
+	if (m_reset_count <= 3 && (strcmp(driver.name, "wtv2utv") == 0 || strcmp(driver.name, "wtv2hwd") == 0 || strcmp(driver.name, "wtv2uvd") == 0))
 	{
 		popmessage("NOTE: Startup may take several minutes.\nPress F1 to power on once the power LED stops blinking.\n");
 	}
@@ -1078,6 +1095,7 @@ void webtv2_state::bank1_flash_w(offs_t offset, uint32_t data)
 //				Used for the encryption shared secret (0x14), crash log counter (0x23) and other settings
 //	0xb6/0xb7	9850 audio encoder
 //	0xc2		ALPS tuner
+//	0xd8/0xd9	"Hubby" video decoder in the US-HWD/wtv2hwd box (smells like a Samsung KS0127)
 //
 
 uint8_t webtv2_state::iic_sda_r()
@@ -1109,6 +1127,11 @@ uint8_t webtv2_state::iic_sda_r()
 	if (m_device_config & webtv2_state::BT835_MEDIA_IN)
 	{
 		sda_bit &= (m_bt835_in->sda_read()) & 0x1;
+	}
+
+	if (m_device_config & webtv2_state::HWD_AVC)
+	{
+		sda_bit &= (m_hwd_hubby->sda_read()) & 0x1;
 	}
 
 	return sda_bit;
@@ -1155,6 +1178,12 @@ void webtv2_state::iic_sda_w(uint8_t sda)
 	{
 		m_bt835_in->sda_write(sda);
 		m_bt835_in->scl_write(scl);
+	}
+
+	if (m_device_config & webtv2_state::HWD_AVC)
+	{
+		m_hwd_hubby->sda_write(sda);
+		m_hwd_hubby->scl_write(scl);
 	}
 }
 
@@ -1492,6 +1521,8 @@ ROM_END
 
 void webtv2_state::webtv2_utv(machine_config& config)
 {
+	// This is codenamed "Mercury" and has references to LC3Dtv in the dissasembly.
+
 	build_webtv_device(
 		config,
 		MIPS_RM5231_BE,
@@ -1520,6 +1551,44 @@ ROM_START(wtv2utv)
 
 	DISK_REGION("ata:0:hdd")
 	DISK_IMAGE("wtvuhdd", 0x0000, NO_DUMP )
+
+ROM_END
+
+////////////////////////////////////////////
+////////////////////////////////////////////
+////////////////////////////////////////////
+
+void webtv2_state::webtv2_hwd(machine_config& config)
+{
+	// This is codenamed "Hollywood"
+
+	// Ryder and flamelord pulled a spec sheet for this that has "Thomson", "Philips" and "Possibly Compaq" as manufacturers but no model numbers. Unknown SSID value for Compaq.
+	// Spec sheet mentioned "Retail/Service launch - March 2000"
+	build_webtv_device(
+		config,
+		MIPS_RM5231_BE,
+		CPU_250MHZ,
+		MEM_32MB, // There's also a 16MB variant of this box based on pulled wtv-flashrom files (US-HWD-disk-0MB-16MB-softmodem-CPU5230 + US-HWD-disk-0MB-32MB-softmodem-CPU5230)
+		MEM_2MB,
+		0x04120000, // This is assumed to be the same as wtv2utv. Real chip_id is unknown and needed
+		0x034d8233, // This is assumed to bring this to board type to 8 (which enables the US-HWD ROM type). Real sysconfig is unknown and needed.
+		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB | webtv2_state::HWD_AVC,
+		AUD_48kHZ
+	);
+}
+
+ROM_START(wtv2hwd)
+
+	ROM_REGION(0x8, "serial_id", 0)
+	ROM_LOAD("ds2401.bin", 0x0000, 0x0008, NO_DUMP)
+
+	ROM_REGION32_BE(0x800000, "bank1", 0)
+	// Unknown what the bootrom of this box looks like. Using the known UltimateTV retail bootrom as a filler.
+	ROM_SYSTEM_BIOS(0, "bootrom", "UltimateTV BootROM (2.0.6, build 2545)")
+	ROMX_LOAD("bootrom.o", 0x000000, 0x200000, NO_DUMP, ROM_BIOS(0))
+
+	DISK_REGION("ata:0:hdd")
+	DISK_IMAGE("wtvhhdd", 0x0000, NO_DUMP )
 
 ROM_END
 
@@ -1578,5 +1647,6 @@ CONS(1999, wtv2ncl,       0,      0, webtv2_newclsc, flashdisk_nndcfg, webtv2_st
 CONS(1999, wtv2esr,       0,      0, webtv2_estar,   0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Echostar | DishPlayer 7100 / DishPlayer 7200",                                 MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2esr
 CONS(2000, wtv2utv,       0,      0, webtv2_utv,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV | Sony SAT-W60 / RCA DWD490RE / RCA DWD495RG",                      MACHINE_UNOFFICIAL)
+CONS(2000, wtv2hwd,       0,      0, webtv2_hwd,   0,                  webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV Hollywood PVR Box",                                                 MACHINE_UNOFFICIAL)
 CONS(2002, wtv2uvd,       0,      0, webtv2_utvdev1, 0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV 2002 Prototype Box",                                                MACHINE_UNOFFICIAL)
 // Can add child machines here if you want to split out wtv2utv

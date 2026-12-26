@@ -134,6 +134,37 @@ void saa71786_encoder_device::write_data(u16 offset, u8 data)
 	//
 }
 
+DEFINE_DEVICE_TYPE(HWD_HUBBY, hwd_hubby_device, "hwd_hubby", "Samsung KS0127-type 'Hubby' ADC decoder")
+
+hwd_hubby_device::hwd_hubby_device(const machine_config &mconfig, const char *tag, device_t *owner, u16 iic_address, uint32_t clock) :
+	wtvvidstream_device_base(mconfig, HWD_HUBBY, tag, owner, clock, iic_address)
+{
+}
+
+void hwd_hubby_device::device_start()
+{
+	wtvvidstream_device_base::device_start();
+
+	save_item(NAME(m_reg));
+}
+
+void hwd_hubby_device::device_reset()
+{
+	wtvvidstream_device_base::device_reset();
+
+	std::fill(std::begin(m_reg), std::end(m_reg), 0x00);
+}
+
+u8 hwd_hubby_device::read_data(u16 offset)
+{
+	return m_reg[offset & 0xff];
+}
+
+void hwd_hubby_device::write_data(u16 offset, u8 data)
+{
+	m_reg[offset & 0xff] = data;
+}
+
 // Datasheet: https://www.gp2x.dev/archives/docs/gp2x/DSH-200670-001.pdf
 // I couldn't find a CX25874 data sheet but the CX25874 datasheet seems to map very well.
 
