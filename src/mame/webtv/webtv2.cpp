@@ -1206,8 +1206,8 @@ void webtv2_state::webtv2_lc2(machine_config& config)
 		CPU_167MHZ,
 		MEM_8MB,
 		MEM_2MB,
-		0x03120000,
-		0x003f8700,
+		make_chipid(CHIPID_ASIC_SOLO1, 1, CHIPID_FAB_TOSHIBA),      // 0x03120000
+		SYSCONFIG_LC2_CPU4640_BASE | (7 << SYSCONFIG_BRDREV_SHIFT), // 0x003f8700
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN | webtv2_state::WEBTV_PORT
 	);
 }
@@ -1236,12 +1236,12 @@ void webtv2_state::webtv2_jpp(machine_config& config)
 {
 	build_webtv_device(
 		config,
-		MIPS_RM5231_BE,
+		MIPS_RM5230_BE,
 		CPU_167MHZ,
 		MEM_16MB,
 		MEM_4MB,
-		0x03120000, // citation needed
-		0x003f8700, // citation needed
+		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),                                                       // 0x03320000
+		SYSCONFIG_LC2_CPU5230_BASE | SYSCONFIG_BRDTYPE_LC2J | (2 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_VIDNOINVERT, // 0x002fa220
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::NTSCJ_CBL_TUNER | webtv2_state::BT827_MEDIA_IN
 	);
 }
@@ -1272,8 +1272,8 @@ void webtv2_state::webtv2_jpc(machine_config& config)
 		CPU_167MHZ,
 		MEM_8MB,
 		MEM_4MB,
-		0x03120000, // citation needed
-		0x003f8700, // citation needed
+		make_chipid(CHIPID_ASIC_SOLO1, 1, CHIPID_FAB_TOSHIBA),      // 0x03120000
+		SYSCONFIG_LC2_CPU4640_BASE | (6 << SYSCONFIG_BRDREV_SHIFT), // 0x003f8700
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::WEBTV_PORT
 	);
 }
@@ -1298,14 +1298,16 @@ ROM_END
 
 void webtv2_state::webtv2_derby(machine_config& config)
 {
+	// chip_id and sys_config courtesy of FairPlay137
+
 	build_webtv_device(
 		config,
-		MIPS_RM5231_BE,
+		MIPS_RM5230_BE,
 		CPU_167MHZ,
 		MEM_8MB,
 		MEM_2MB,
-		0x03120000, // citation needed
-		0x003f8700, // citation needed
+		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),       // 0x03320000
+		SYSCONFIG_LC2_CPU5230_BASE | (10 << SYSCONFIG_BRDREV_SHIFT), // 0x002f8a00
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN | webtv2_state::WEBTV_PORT
 	);
 }
@@ -1395,8 +1397,8 @@ void webtv2_state::webtv2_wld(machine_config& config)
 		CPU_167MHZ,
 		MEM_16MB,
 		MEM_4MB,
-		0x03120000, // citation needed
-		0x002ef200, // citation needed
+		make_chipid(CHIPID_ASIC_SOLO1, 1, CHIPID_FAB_TOSHIBA),                                                                                             // 0x03120000
+		(SYSCONFIG_LC2_CPU5230_BASE & (~SYSCONFIG_BIG_ENDIAN)) | SYSCONFIG_BRDTYPE_LC2J | (9 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_FLASH | SYSCONFIG_PAL, // 0x0027a90c
 		webtv2_state::AMD_4MB_FLASH | webtv2_state::BANK0_IS_DIAG | webtv2_state::HWMODEM | webtv2_state::PEKOE
 	);
 }
@@ -1420,8 +1422,8 @@ void webtv2_state::webtv2_newplus(machine_config& config)
 		CPU_150MHZ,
 		MEM_16MB,
 		MEM_2MB,
-		0x03320000,
-		0x002f8c24,
+		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),                                                 // 0x03320000
+		SYSCONFIG_LC2_CPU5230_BASE | (12 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_VIDNOINVERT | SYSCONFIG_FLASH, // 0x002f8c24
 		webtv2_state::ROM | webtv2_state::FLASHDISK | webtv2_state::SWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN
 	);
 }
@@ -1458,8 +1460,8 @@ void webtv2_state::webtv2_newclsc(machine_config& config)
 		CPU_150MHZ,
 		MEM_8MB,
 		MEM_2MB,
-		0x05020000,
-		0x002fd106,
+		make_chipid(CHIPID_ASIC_DINKY, 0, CHIPID_FAB_TOSHIBA),                                                                     // 0x05020000
+		SYSCONFIG_LC2_CPU5230_BASE | SYSCONFIG_BRDTYPE_BPS | (1 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_FLASH | SYSCONFIG_UNKNOWN1, // 0x002fd106
 		webtv2_state::ROM | webtv2_state::FLASHDISK | webtv2_state::SWMODEM
 	);
 }
@@ -1501,8 +1503,8 @@ void webtv2_state::webtv2_estar(machine_config& config)
 		CPU_167MHZ,
 		MEM_16MB,
 		MEM_2MB,
-		0x03320000,
-		0x002fc310,
+		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),                                                          // 0x03320000
+		SYSCONFIG_LC2_CPU5230_BASE | SYSCONFIG_BRDTYPE_WEBSTAR | (3 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_CPUENHANCED, // 0x002fc310
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HAN | webtv2_state::SWMODEM | webtv2_state::ESTAR_SAT_TUNER | webtv2_state::BT827_MEDIA_IN,
 		AUD_48kHZ
 	);
@@ -1536,8 +1538,8 @@ void webtv2_state::webtv2_utv(machine_config& config)
 		CPU_250MHZ,
 		MEM_32MB,
 		MEM_2MB,
-		0x04120000,
-		0x034dea33,
+		make_chipid(CHIPID_ASIC_SOLO2, 1, CHIPID_FAB_TOSHIBA),                                                         // 0x04120000
+		SYSCONFIG_LC3_CPU5231_BASE | SYSCONFIG_BRDTYPE_LC3DTV | (10 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_SMARTCARD1, // 0x034dea33
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::DTV01_SAT_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB,
 		AUD_48kHZ
 	);
@@ -1577,8 +1579,10 @@ void webtv2_state::webtv2_hwd(machine_config& config)
 		CPU_250MHZ,
 		MEM_32MB, // There's also a 16MB variant of this box based on pulled wtv-flashrom files (US-HWD-disk-0MB-16MB-softmodem-CPU5230 + US-HWD-disk-0MB-32MB-softmodem-CPU5230)
 		MEM_2MB,
-		0x04120000, // This is assumed to be the same as wtv2utv. Real chip_id is unknown and needed
-		0x034d8233, // This is assumed to bring this to board type to 8 (which enables the US-HWD ROM type). Real sysconfig is unknown and needed.
+		// 0x04120000 - This is assumed to be the same as wtv2utv. Real chip_id is unknown and needed
+		make_chipid(CHIPID_ASIC_SOLO2, 1, CHIPID_FAB_TOSHIBA),
+		// 0x032d8233 - This needs a board type 0 on a SOLO2 chip_id to assign US-HWD. Real sysconfig is unknown and needed.
+		SYSCONFIG_LC3_CPU5231_BASE | (2 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_SMARTCARD0,
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB | webtv2_state::HWD_AVC,
 		AUD_48kHZ
 	);
@@ -1611,8 +1615,8 @@ void webtv2_state::webtv2_utvdev1(machine_config& config)
 		CPU_250MHZ,
 		MEM_32MB,
 		MEM_2MB,
-		0x09040000,
-		0x038ff233,
+		make_chipid(CHIPID_ASIC_UTVDEV, 0, CHIPID_FAB_ESILICON),                                                                            // 0x09040000
+		SYSCONFIG_LC3_CPU5231_BASE | (2 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_CPUMULT2X | SYSCONFIG_CPUHALFMULT | SYSCONFIG_BRDTYPE_OTHER, // 0x038ff233
 		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::DTV02_SAT_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB,
 		AUD_48kHZ
 	);

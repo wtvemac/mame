@@ -42,6 +42,18 @@ constexpr uint32_t CHIPID_FAB_MASK        = 0x0f << CHIPID_FAB_SHIFT;
 constexpr uint32_t CHIPID_FAB_CHIPEXPRESS = 0x00 << CHIPID_FAB_SHIFT;
 constexpr uint32_t CHIPID_FAB_NEC         = 0x01 << CHIPID_FAB_SHIFT;
 constexpr uint32_t CHIPID_FAB_TOSHIBA     = 0x02 << CHIPID_FAB_SHIFT;
+consteval uint32_t make_chipid(uint32_t asic, uint32_t rev, uint32_t fab)
+{
+	if (asic & ~CHIPID_ASIC_MASK)
+		throw "bad CHIPID_ASIC!";
+	else if (rev > (CHIPID_REV_MASK >> CHIPID_REV_SHIFT))
+		throw "bad CHIPID_REV!";
+	else if (fab & ~CHIPID_FAB_MASK)
+		throw "bad CHIPID_FAB!";
+	else
+		return asic | (rev << CHIPID_REV_SHIFT) | fab;
+}
+
 
 //
 // The SYSCONFIG value is accessed via the 0x04001000 SPOT register.
@@ -54,7 +66,7 @@ constexpr uint32_t CHIPID_FAB_TOSHIBA     = 0x02 << CHIPID_FAB_SHIFT;
 // ROM bank 0 type. R0581
 constexpr uint32_t SYSCONFIG_ROMTYP0_MASKROM   = 1 << 31;
 constexpr uint32_t SYSCONFIG_ROMTYP0_FLSHROM   = 0 << 31;
-// ROM bank 1 mode. R0580
+// ROM bank 0 mode. R0580
 constexpr uint32_t SYSCONFIG_ROMMODE0_PAGED    = 1 << 30;
 constexpr uint32_t SYSCONFIG_ROMMODE0_NONPAGED = 0 << 30;
 // ROM bank 0 speed values in SYSCONFIG_ROMSPD_*. R0578+R0579
@@ -133,6 +145,26 @@ constexpr uint32_t SYSCONFIG_BRDTYP_LC2DEV     = 0x00 << SYSCONFIG_BRDTYP_SHIFT;
 //
 constexpr uint32_t SYSCONFIG_UNKNOWN1          = 1 << 1; // R0551 noted as reserved in WebTV_Spot_Programmer_Model.pdf. Seems to always be 1.
 constexpr uint32_t SYSCONFIG_UNKNOWN0          = 1 << 0; // R0550 noted as reserved in WebTV_Spot_Programmer_Model.pdf. Seems to always be 1. Also, noted as "goober not present" when this is set==1 in the pre-alpha code
+//
+constexpr uint32_t SYSCONFIG_BF0_BASE = // 0x2becbf8f
+	  SYSCONFIG_ROMTYP0_FLSHROM
+	| SYSCONFIG_ROMMODE0_NONPAGED
+	| (SYSCONFIG_ROMSPD_90_45 << SYSCONFIG_ROMSPD0_SHIFT)
+	| SYSCONFIG_ROMTYP1_MASKROM
+	| SYSCONFIG_ROMMODE1_NONPAGED
+	| (SYSCONFIG_ROMSPD_120_60 << SYSCONFIG_ROMSPD1_SHIFT)
+	| SYSCONFIG_MEMSPD_83MHZ
+	| SYSCONFIG_MEMVEND_FUJITSU
+	| SYSCONFIG_AUDDACTYP_AKM4310
+	| SYSCONFIG_CPUMULT_2X
+	| SYSCONFIG_CPUBUFF
+	| SYSCONFIG_RESERVED12
+	| SYSCONFIG_NTSC
+	| SYSCONFIG_VIDENC_SAA7187
+	| SYSCONFIG_BRDREV_FCS
+	| SYSCONFIG_BRDTYP_FCS
+	| SYSCONFIG_UNKNOWN1
+	| SYSCONFIG_UNKNOWN0;
 
 constexpr uint32_t CHPCNTL_WDENAB_MASK     =  3 << 30;
 constexpr uint32_t CHPCNTL_WDENAB_SEQ0     =  0 << 30;

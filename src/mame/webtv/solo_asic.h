@@ -50,6 +50,17 @@ constexpr uint32_t CHIPID_FAB_CHIPEXPRESS = 0x00 << CHIPID_FAB_SHIFT;
 constexpr uint32_t CHIPID_FAB_NEC         = 0x01 << CHIPID_FAB_SHIFT;
 constexpr uint32_t CHIPID_FAB_TOSHIBA     = 0x02 << CHIPID_FAB_SHIFT;
 constexpr uint32_t CHIPID_FAB_ESILICON    = 0x04 << CHIPID_FAB_SHIFT;
+consteval uint32_t make_chipid(uint32_t asic, uint32_t rev, uint32_t fab)
+{
+	if (asic & ~CHIPID_ASIC_MASK)
+		throw "bad CHIPID_ASIC!";
+	else if (rev > (CHIPID_REV_MASK >> CHIPID_REV_SHIFT))
+		throw "bad CHIPID_REV!";
+	else if (fab & ~CHIPID_FAB_MASK)
+		throw "bad CHIPID_FAB!";
+	else
+		return asic | (rev << CHIPID_REV_SHIFT) | fab;
+}
 
 //
 // The SYSCONFIG value is accessed via the 0x04001000 SOLO register.
@@ -86,7 +97,6 @@ constexpr uint32_t SYSCONFIG_CPUDRIVE_83     = 0x03 << SYSCONFIG_CPUDRIVE_SHIFT;
 // Board type. LC2 R1214+R1213+R1212 (lo+lo+lo), UTV R1214+R1213+R1212 (hi+hi+lo)
 constexpr uint32_t SYSCONFIG_BRDTYPE_SHIFT   = 12;
 constexpr uint32_t SYSCONFIG_BRDTYPE_MASK    = 0x07 << SYSCONFIG_BRDTYPE_SHIFT;
-constexpr uint32_t SYSCONFIG_BRDTYPE_LC2     = 0x00 << SYSCONFIG_BRDTYPE_SHIFT; // The firmware sets board type = 8 (Hollywood) when the CHIPID is CHIPID_ASIC_SOLO2
 constexpr uint32_t SYSCONFIG_BRDTYPE_LC3DEV  = 0x01 << SYSCONFIG_BRDTYPE_SHIFT; // "Frank"
 constexpr uint32_t SYSCONFIG_BRDTYPE_LC2J    = 0x02 << SYSCONFIG_BRDTYPE_SHIFT; // Also called 5230J
 constexpr uint32_t SYSCONFIG_BRDTYPE_LC3DEV2 = 0x03 << SYSCONFIG_BRDTYPE_SHIFT; // "Frank2"
@@ -106,6 +116,30 @@ constexpr uint32_t SYSCONFIG_PAL             = 1 << 3; // LC2 R1203 (lo) [this i
 constexpr uint32_t SYSCONFIG_FLASH           = 1 << 2; // LC2 R1202 (lo) [this is also R1223+J1201], UTV R1202 (lo). 0=hard disk, 1=flash (no hard disk)
 constexpr uint32_t SYSCONFIG_UNKNOWN1        = 1 << 1; // UTV R1201 (hi) unknown what this is, probably unused or reserved
 constexpr uint32_t SYSCONFIG_ROM16           = 1 << 0; // UTV R1200 (hi) for the UTV/SOLO2: 0=ROM use 8-bit data mode, 1=ROM use 16-bit data mode
+//
+constexpr uint32_t SYSCONFIG_LC2_CPU4640_BASE = // 0x003f8000 + a SOLO1 or DINKY
+	  SYSCONFIG_SMARTCARD0
+	| SYSCONFIG_CPU4640
+	| SYSCONFIG_BIG_ENDIAN
+	| SYSCONFIG_MEMCAS2
+	| SYSCONFIG_CPUMULT2X
+	| SYSCONFIG_CPUDRIVE_83;
+constexpr uint32_t SYSCONFIG_LC2_CPU5230_BASE = // 0x002f8000 + a SOLO1 or DINKY
+	 SYSCONFIG_SMARTCARD0
+	| SYSCONFIG_BIG_ENDIAN
+	| SYSCONFIG_MEMCAS2
+	| SYSCONFIG_CPUMULT2X
+	| SYSCONFIG_CPUDRIVE_83;
+constexpr uint32_t SYSCONFIG_LC3_CPU5231_BASE = // 0x030d8033 + a SOLO2 or UTVDEV
+	  SYSCONFIG_UNKNOWN25
+	| SYSCONFIG_UNKNOWN24
+	| SYSCONFIG_BIG_ENDIAN
+	| SYSCONFIG_MEMCAS2
+	| SYSCONFIG_CPUDRIVE_83
+	| SYSCONFIG_VIDNOINVERT
+	| SYSCONFIG_CPUENHANCED
+	| SYSCONFIG_UNKNOWN1
+	| SYSCONFIG_ROM16;
 
 constexpr uint32_t CHPCNTL_WDENAB_MASK     = 0x03 << 30;
 constexpr uint32_t CHPCNTL_WDENAB_SEQ0     = 0x00 << 30;

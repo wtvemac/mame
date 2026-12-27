@@ -525,8 +525,8 @@ void webtv1_state::webtv1_bfe(machine_config& config)
 		CPU_112MHZ,
 		MEM_2MB,
 		MEM_2MB,
-		0x01010000, // citation needed
-		0x2becbf8f, // citation needed
+		make_chipid(CHIPID_ASIC_FIDO1, 0, CHIPID_FAB_NEC), // 0x01010000 [citation needed]
+		SYSCONFIG_BF0_BASE,                                // 0x2becbf8f [citation needed]
 		webtv1_state::ROM | webtv1_state::AMD_2MB_FLASH | webtv1_state::BANK0_IS_BFE | webtv1_state::WEBTV_PORT
 	);
 }
@@ -556,8 +556,8 @@ void webtv1_state::webtv1_bf0(machine_config& config)
 		CPU_112MHZ,
 		MEM_2MB,
 		MEM_2MB,
-		0x01010000,
-		0x2becbf8f,
+		make_chipid(CHIPID_ASIC_FIDO1, 0, CHIPID_FAB_NEC), // 0x01010000
+		SYSCONFIG_BF0_BASE,                                // 0x2becbf8f
 		webtv1_state::ROM | webtv1_state::AMD_2MB_FLASH | webtv1_state::WEBTV_PORT
 	);
 }
@@ -587,8 +587,8 @@ void webtv1_state::webtv1_pal(machine_config& config)
 		CPU_112MHZ,
 		MEM_4MB,
 		MEM_2MB,
-		0x01010000, // citation needed
-		0x2becb78f, // citation needed
+		make_chipid(CHIPID_ASIC_FIDO1, 0, CHIPID_FAB_NEC), // 0x01010000 [citation needed]
+		SYSCONFIG_BF0_BASE & ~SYSCONFIG_NTSC,              // 0x2becb78f [citation needed]
 		webtv1_state::ROM | webtv1_state::MX_4MB_FLASH | webtv1_state::WEBTV_PORT
 	);
 }
@@ -619,8 +619,8 @@ void webtv1_state::webtv1_dev(machine_config& config)
 		CPU_112MHZ,
 		MEM_4MB,
 		MEM_2MB,
-		0x01010000, // citation needed
-		0x2becbf8f, // citation needed
+		make_chipid(CHIPID_ASIC_FIDO1, 0, CHIPID_FAB_NEC), // 0x01010000 [citation needed]
+		SYSCONFIG_BF0_BASE,                                // 0x2becbf8f [citation needed]
 		webtv1_state::ROM | webtv1_state::MX_4MB_FLASH | webtv1_state::WEBTV_PORT | webtv1_state::PEKOE
 	);
 }
@@ -651,8 +651,8 @@ void webtv1_state::webtv1_dev2(machine_config& config)
 		CPU_112MHZ,
 		MEM_2MB,
 		MEM_2MB,
-		0x01010000, // citation needed
-		0x2becbf8f, // citation needed
+		make_chipid(CHIPID_ASIC_FIDO1, 0, CHIPID_FAB_NEC), // 0x01010000 [citation needed]
+		SYSCONFIG_BF0_BASE,                                // 0x2becbf8f [citation needed]
 		webtv1_state::ROM | webtv1_state::AMD_2MB_FLASH | webtv1_state::WEBTV_PORT | webtv1_state::PEKOE
 	);
 }
