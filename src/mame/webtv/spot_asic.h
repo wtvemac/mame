@@ -23,14 +23,116 @@
 #include "machine/watchdog.h"
 #include "wtvir.h"
 
-constexpr uint32_t SYSCONFIG_ROMTYP0    = 1 << 31; // ROM bank 0 is present
-constexpr uint32_t SYSCONFIG_ROMMODE0   = 1 << 30; // ROM bank 0 supports page mode
-constexpr uint32_t SYSCONFIG_ROMTYP1    = 1 << 27; // ROM bank 1 is present
-constexpr uint32_t SYSCONFIG_ROMMODE1   = 1 << 26; // ROM bank 1 supports page mode
-constexpr uint32_t SYSCONFIG_AUDDACMODE = 1 << 17; // use external DAC clock
-constexpr uint32_t SYSCONFIG_VIDCLKSRC  = 1 << 16; // use external video encoder clock
-constexpr uint32_t SYSCONFIG_CPUBUFF    = 1 << 13; // 0=50% output buffer strength, 1=83% output buffer strength
-constexpr uint32_t SYSCONFIG_NTSC       = 1 << 11; // use NTSC mode
+//
+// The CHIPID value is accessed via the 0x04000000 SPOT register.
+// The value is stored internally in the SPOT.
+//
+// ASIC type ID
+constexpr uint32_t CHIPID_ASIC_SHIFT      = 24;
+constexpr uint32_t CHIPID_ASIC_MASK       = 0xff << CHIPID_ASIC_SHIFT;
+constexpr uint32_t CHIPID_ASIC_SPOT       = 0x00 << CHIPID_ASIC_SHIFT;
+constexpr uint32_t CHIPID_ASIC_FIDO1      = 0x01 << CHIPID_ASIC_SHIFT; // The firmware calls this SPOT version 4 when the revision is 0
+constexpr uint32_t CHIPID_ASIC_FIDO2      = 0x02 << CHIPID_ASIC_SHIFT; // The firmware calls this SPOT version 5 when the revision is 0
+// ASIC revision. Starts at 0 and counts up.
+constexpr uint32_t CHIPID_REV_SHIFT       = 20;
+constexpr uint32_t CHIPID_REV_MASK        = 0x0f << CHIPID_REV_SHIFT;
+// ASIC fab company
+constexpr uint32_t CHIPID_FAB_SHIFT       = 16;
+constexpr uint32_t CHIPID_FAB_MASK        = 0x0f << CHIPID_FAB_SHIFT;
+constexpr uint32_t CHIPID_FAB_CHIPEXPRESS = 0x00 << CHIPID_FAB_SHIFT;
+constexpr uint32_t CHIPID_FAB_NEC         = 0x01 << CHIPID_FAB_SHIFT;
+constexpr uint32_t CHIPID_FAB_TOSHIBA     = 0x02 << CHIPID_FAB_SHIFT;
+
+//
+// The SYSCONFIG value is accessed via the 0x04001000 SPOT register.
+// The value is set/latched via strapping resistors on the board connected to the ROM bus's 32 data pins (16 on ROM bank 0, 16 on ROM bank 1). Verified via tracing the original classic board with a multimeter (I don't have a schematic)
+// These are default ROM data pin levels and are probably read early in the SPOT bringup. The ROM chips otherwise drives the value of these pins.
+// Pulling a pin high (5v) will set the bit to 1, pulling it low (gnd) will set the bit to 0.
+//
+// The resistors for these are between the ROM chips and the closest board edge (WebTV port edge)
+//
+// ROM bank 0 type. R0581
+constexpr uint32_t SYSCONFIG_ROMTYP0_MASKROM   = 1 << 31;
+constexpr uint32_t SYSCONFIG_ROMTYP0_FLSHROM   = 0 << 31;
+// ROM bank 1 mode. R0580
+constexpr uint32_t SYSCONFIG_ROMMODE0_PAGED    = 1 << 30;
+constexpr uint32_t SYSCONFIG_ROMMODE0_NONPAGED = 0 << 30;
+// ROM bank 0 speed values in SYSCONFIG_ROMSPD_*. R0578+R0579
+constexpr uint32_t SYSCONFIG_ROMSPD0_SHIFT     = 28; // ROM bank 0 speed. Uses SYSCONFIG_ROMSPD_*
+constexpr uint32_t SYSCONFIG_ROMSPD0_MASK      = 0x03 << SYSCONFIG_ROMSPD0_SHIFT;
+//
+// ROM bank 1 type. R0577
+constexpr uint32_t SYSCONFIG_ROMTYP1_MASKROM   = 1 << 27;
+constexpr uint32_t SYSCONFIG_ROMTYP1_FLSHROM   = 0 << 27;
+// ROM bank 1 mode. R0576
+constexpr uint32_t SYSCONFIG_ROMMODE1_PAGED    = 1 << 26;
+constexpr uint32_t SYSCONFIG_ROMMODE1_NONPAGED = 0 << 26;
+// ROM bank 1 speed values in SYSCONFIG_ROMSPD_*. R0574+R0575
+constexpr uint32_t SYSCONFIG_ROMSPD1_SHIFT     = 24;
+constexpr uint32_t SYSCONFIG_ROMSPD1_MASK      = 0x03 << SYSCONFIG_ROMSPD1_SHIFT;
+//
+// ROM speeds as [initial access]_[page access]
+constexpr uint32_t SYSCONFIG_ROMSPD_200_100    = 0x00; // 200ns/100ns
+constexpr uint32_t SYSCONFIG_ROMSPD_100_50     = 0x01; // 100ns/50ns
+constexpr uint32_t SYSCONFIG_ROMSPD_90_45      = 0x02; // 90ns/45ns
+constexpr uint32_t SYSCONFIG_ROMSPD_120_60     = 0x03; // 120ns/60ns
+//
+// Memory speed. Used to set memory timing. R0572+R0573
+constexpr uint32_t SYSCONFIG_MEMSPD_SHIFT      = 22; // SGRAM speed
+constexpr uint32_t SYSCONFIG_MEMSPD_MASK       = 0x03 << SYSCONFIG_MEMSPD_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMSPD_100MHZ     = 0x00 << SYSCONFIG_MEMSPD_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMSPD_66MHZ      = 0x01 << SYSCONFIG_MEMSPD_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMSPD_77MHZ      = 0x02 << SYSCONFIG_MEMSPD_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMSPD_83MHZ      = 0x03 << SYSCONFIG_MEMSPD_SHIFT;
+// SGRAM memory vendor. Used to set memory timing. R0570+R0571
+constexpr uint32_t SYSCONFIG_MEMVEND_SHIFT     = 20;
+constexpr uint32_t SYSCONFIG_MEMVEND_MASK      = 0x03 << SYSCONFIG_MEMVEND_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMVEND_OTHER     = 0x00 << SYSCONFIG_MEMVEND_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMVEND_SAMSUNG   = 0x01 << SYSCONFIG_MEMVEND_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMVEND_FUJITSU   = 0x02 << SYSCONFIG_MEMVEND_SHIFT;
+constexpr uint32_t SYSCONFIG_MEMVEND_NEC       = 0x03 << SYSCONFIG_MEMVEND_SHIFT;
+// Audio DAC type. R0568+R0569
+constexpr uint32_t SYSCONFIG_AUDDACTYP_SHIFT   = 18;
+constexpr uint32_t SYSCONFIG_AUDDACTYP_MASK    = 0x03 << SYSCONFIG_AUDDACTYP_SHIFT;
+constexpr uint32_t SYSCONFIG_AUDDACTYP_AKM4310 = 0x03 << SYSCONFIG_AUDDACTYP_SHIFT; // AKM4310 or AKM4309
+// Clock sources
+constexpr uint32_t SYSCONFIG_AUDDACMODE        = 1 << 17; // R0567 Audio DAC clock 0=from SPOT (divided by CHPCNTL_AUDCLKDIV), 1=external
+constexpr uint32_t SYSCONFIG_VIDCLKSRC         = 1 << 16; // R0566 Video encoder clock 0=external, 1=from SPOT
+// CPU clock multiplier (CPU clock = bus clock * n). R0564+R0565
+constexpr uint32_t SYSCONFIG_CPUMULT_SHIFT     = 14;
+constexpr uint32_t SYSCONFIG_CPUMULT_MASK      = 0x03 << SYSCONFIG_CPUMULT_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUMULT_5X        = 0x00 << SYSCONFIG_CPUMULT_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUMULT_4X        = 0x01 << SYSCONFIG_CPUMULT_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUMULT_2X        = 0x02 << SYSCONFIG_CPUMULT_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUMULT_3X        = 0x03 << SYSCONFIG_CPUMULT_SHIFT;
+//
+constexpr uint32_t SYSCONFIG_CPUBUFF           = 1 << 13; // R0563 CPU output driver strength 0=83% (doc, marked "double-check") or 100% (diag), 1=50%
+constexpr uint32_t SYSCONFIG_RESERVED12        = 1 << 12; // R0562
+constexpr uint32_t SYSCONFIG_NTSC              = 1 << 11; // R0561 0=PAL mode (14.75MHz pixel clock), 1=NTSC mode (12.27MHz pixel clock)
+// Video encoder. R0559+R0560
+constexpr uint32_t SYSCONFIG_VIDENC_SHIFT      = 9;
+constexpr uint32_t SYSCONFIG_VIDENC_MASK       = 0x03 << SYSCONFIG_VIDENC_SHIFT;
+constexpr uint32_t SYSCONFIG_VIDENC_UNKNOWN    = 0x00 << SYSCONFIG_VIDENC_SHIFT;
+constexpr uint32_t SYSCONFIG_VIDENC_BT851      = 0x01 << SYSCONFIG_VIDENC_SHIFT;
+constexpr uint32_t SYSCONFIG_VIDENC_BT852      = 0x02 << SYSCONFIG_VIDENC_SHIFT;
+constexpr uint32_t SYSCONFIG_VIDENC_SAA7187    = 0x03 << SYSCONFIG_VIDENC_SHIFT; // Philips 7187 or Bt866. The firmware sets this up over I2C @ 0x8c
+// Board revision. R0554+R0555+R0556+R0557+R0558
+// WebTV_Spot_Programmer_Model.pdf mentions this starts at 0x0f with bits 7:4 and counts down. It seems bit 8 is also used in the AppROM code as BRDREV (expects it to always be 1) so I'm overriding the pdf text with what I see in the ROM code here. Max value 0x0f->0x1f.
+// In ROM dumps this is ignored when the SYSCONFIG matches SYSCONFIG_BRDTYP_LC2DEV (3:0 == 0b0011)
+constexpr uint32_t SYSCONFIG_BRDREV_SHIFT      = 4;
+constexpr uint32_t SYSCONFIG_BRDREV_MASK       = 0x1f << SYSCONFIG_BRDREV_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDREV_LC1        = 0x14 << SYSCONFIG_BRDREV_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDREV_FCS        = 0x18 << SYSCONFIG_BRDREV_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDREV_PHILIPS    = 1 << 5; // 0=made by Sony, 1=made by Philips. Inferred from the AppROM code. Only seems to indicate this when the SSID manufacturer == generic and SYSCONFIG_BRDTYP_FCS is set.
+// Board type. R0552+R0553
+constexpr uint32_t SYSCONFIG_BRDTYP_SHIFT      = 2;
+constexpr uint32_t SYSCONFIG_BRDTYP_MASK       = 0x03 << SYSCONFIG_BRDTYP_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDTYP_TRIAL      = 0x02 << SYSCONFIG_BRDTYP_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDTYP_FCS        = 0x03 << SYSCONFIG_BRDTYP_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDTYP_LC2DEV     = 0x00 << SYSCONFIG_BRDTYP_SHIFT;
+//
+constexpr uint32_t SYSCONFIG_UNKNOWN1          = 1 << 1; // R0551 noted as reserved in WebTV_Spot_Programmer_Model.pdf. Seems to always be 1.
+constexpr uint32_t SYSCONFIG_UNKNOWN0          = 1 << 0; // R0550 noted as reserved in WebTV_Spot_Programmer_Model.pdf. Seems to always be 1. Also, noted as "goober not present" when this is set==1 in the pre-alpha code
 
 constexpr uint32_t CHPCNTL_WDENAB_MASK     =  3 << 30;
 constexpr uint32_t CHPCNTL_WDENAB_SEQ0     =  0 << 30;

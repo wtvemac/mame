@@ -26,7 +26,86 @@
 #include "ecp_lpt.h"
 #include "machine/watchdog.h"
 
-constexpr uint32_t SYSCONFIG_PAL = 1 << 3;  // use PAL mode
+//
+// The CHIPID value is accessed via the 0x04000000 SOLO register.
+// The value is stored internally in the SOLO.
+//
+// ASIC type ID
+constexpr uint32_t CHIPID_ASIC_SHIFT      = 24;
+constexpr uint32_t CHIPID_ASIC_MASK       = 0xff << CHIPID_ASIC_SHIFT;
+constexpr uint32_t CHIPID_ASIC_SPOT       = 0x00 << CHIPID_ASIC_SHIFT;
+constexpr uint32_t CHIPID_ASIC_FIDO1      = 0x01 << CHIPID_ASIC_SHIFT;
+constexpr uint32_t CHIPID_ASIC_FIDO2      = 0x02 << CHIPID_ASIC_SHIFT;
+constexpr uint32_t CHIPID_ASIC_SOLO1      = 0x03 << CHIPID_ASIC_SHIFT; // All SOLO boxes before the UltimateTV
+constexpr uint32_t CHIPID_ASIC_SOLO2      = 0x04 << CHIPID_ASIC_SHIFT; // UltimateTV/LC3 SOLO2 (added dmaUnit, S/PDIF support probably other undocumented features)
+constexpr uint32_t CHIPID_ASIC_DINKY      = 0x05 << CHIPID_ASIC_SHIFT; // New classic/BPS SOLO chip
+constexpr uint32_t CHIPID_ASIC_UTVDEV     = 0x09 << CHIPID_ASIC_SHIFT; // SOLO+FUD in UltimateTV 2002 Prototype Box. Labeled "eSilicon EC182535-HGB-E"
+// ASIC revision
+constexpr uint32_t CHIPID_REV_SHIFT       = 20;
+constexpr uint32_t CHIPID_REV_MASK        = 0x0fU << CHIPID_REV_SHIFT;
+// ASIC fab company
+constexpr uint32_t CHIPID_FAB_SHIFT       = 16;
+constexpr uint32_t CHIPID_FAB_MASK        = 0x0f << CHIPID_FAB_SHIFT;
+constexpr uint32_t CHIPID_FAB_CHIPEXPRESS = 0x00 << CHIPID_FAB_SHIFT;
+constexpr uint32_t CHIPID_FAB_NEC         = 0x01 << CHIPID_FAB_SHIFT;
+constexpr uint32_t CHIPID_FAB_TOSHIBA     = 0x02 << CHIPID_FAB_SHIFT;
+constexpr uint32_t CHIPID_FAB_ESILICON    = 0x04 << CHIPID_FAB_SHIFT;
+
+//
+// The SYSCONFIG value is accessed via the 0x04001000 SOLO register.
+// The value is set/latched via strapping resistors on the board connected to the RIO bus address and CE pins (20 SOLO pins on the LC2, 25 SOLO2 pins on the UTV)
+// These are default RIO and CE address pin levels and are probably read early in the SOLO bringup. The SOLO otherwise drives the value of the address and CE pins to command devices on the RIO bus.
+// The SYSCONFIG RIO address and CE pins are renamed "CONFIG_BITS" in the schematic. Pulling a pin high (3.3v) will set the bit to 1, pulling it low (gnd) will set the bit to 0.
+//
+// Schematic/board references:
+//     LC2 = LC2_Schematic.pdf page 34 (schematic page 34 of 34) and LC2-W_Schematic.pdf page 33 (schematic page 34 of 34)
+//           This uses RIO address pins only. Address pin 2 = SYSCONFIG bit 2 ... address pin 22 = SYSCONFIG bit 22. Bits 2 and 3 can be jumper selected. SYSCONFIG bits 0 and 1 are always 0.
+//           You can find the resistors near the IR receiver, the jumpers are between the IDE data and power connector
+//     UTV = UltimateTV from SAT-W60.pdf page 40 (schematic page 26 of 37)
+//           This uses RIO address and CE pins. Address pin 0 = SYSCONFIG bit 0 ... address pin 21 = SYSCONFIG bit 21. CE pin 0 = SYSCONFIG bit 22 ... CE pin 3 = SYSCONFIG bit 25
+//           You can find the resistors in several places on the board. Mostly clustered around the IDE connector/bootrom chip.
+//
+// Below are bit values based on the initial address and CE pin levels set on the board.
+//
+constexpr uint32_t SYSCONFIG_UNKNOWN25       = 1 << 25; // UTV R1225 (hi) unknown what this is, probably unused or reserved
+constexpr uint32_t SYSCONFIG_UNKNOWN24       = 1 << 24; // UTV R1224 (hi) unknown what this is, probably unused or reserved
+constexpr uint32_t SYSCONFIG_CPUHALFMULT     = 1 << 23; // UTV R1223 (lo) for the UTV/SOLO2: 0=2x/3x CPU clock multiplier, 1=2.5x/3.5x CPU clock multiplier
+constexpr uint32_t SYSCONFIG_SMARTCARD1      = 1 << 22; // LC2 R1222 (lo), UTV R1222 (hi) 0=sucUnit slot 1 (sucsc0) is serial/uart, 1=sucUnit slot 1 (sucsc0) is a smart card
+constexpr uint32_t SYSCONFIG_SMARTCARD0      = 1 << 21; // LC2 R1221 (hi), UTV R1221 (lo) 0=sucUnit slot 0 (sucgpu) is serial/uart [this is the CA smart card on the UTV], 1=sucUnit slot 0 (sucgpu) is a smart card
+constexpr uint32_t SYSCONFIG_CPU4640         = 1 << 20; // LC2 R1220 (hi), UTV R1220 (lo) 0=R5230, 1=R4640
+constexpr uint32_t SYSCONFIG_BIG_ENDIAN      = 1 << 19; // LC2 R1219 (hi), UTV R1219 (hi) 0=start with little endian, 1=start with big endian. On the UTV it software-selects little endian after boot.
+constexpr uint32_t SYSCONFIG_MEMCAS2         = 1 << 18; // LC2 R1218 (hi), UTV R1218 (hi) SDRAM speed: 0=CAS latency 3, 1=CAS latency 2
+constexpr uint32_t SYSCONFIG_CPUMULT2X       = 1 << 17; // LC2 R1217 (hi), UTV R1217 (lo) 0=3x CPU clock multiplier, 1=2x CPU clock multiplier
+// CPU output driver slew rate. Unused on the LC2 SOLO, seems to be used on the UTV/SOLO2
+constexpr uint32_t SYSCONFIG_CPUDRIVE_SHIFT  = 15;
+constexpr uint32_t SYSCONFIG_CPUDRIVE_MASK   = 0x03 << SYSCONFIG_CPUDRIVE_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUDRIVE_67     = 0x00 << SYSCONFIG_CPUDRIVE_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUDRIVE_50     = 0x01 << SYSCONFIG_CPUDRIVE_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUDRIVE_100    = 0x02 << SYSCONFIG_CPUDRIVE_SHIFT;
+constexpr uint32_t SYSCONFIG_CPUDRIVE_83     = 0x03 << SYSCONFIG_CPUDRIVE_SHIFT;
+// Board type. LC2 R1214+R1213+R1212 (lo+lo+lo), UTV R1214+R1213+R1212 (hi+hi+lo)
+constexpr uint32_t SYSCONFIG_BRDTYPE_SHIFT   = 12;
+constexpr uint32_t SYSCONFIG_BRDTYPE_MASK    = 0x07 << SYSCONFIG_BRDTYPE_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDTYPE_LC2     = 0x00 << SYSCONFIG_BRDTYPE_SHIFT; // The firmware sets board type = 8 (Hollywood) when the CHIPID is CHIPID_ASIC_SOLO2
+constexpr uint32_t SYSCONFIG_BRDTYPE_LC3DEV  = 0x01 << SYSCONFIG_BRDTYPE_SHIFT; // "Frank"
+constexpr uint32_t SYSCONFIG_BRDTYPE_LC2J    = 0x02 << SYSCONFIG_BRDTYPE_SHIFT; // Also called 5230J
+constexpr uint32_t SYSCONFIG_BRDTYPE_LC3DEV2 = 0x03 << SYSCONFIG_BRDTYPE_SHIFT; // "Frank2"
+constexpr uint32_t SYSCONFIG_BRDTYPE_WEBSTAR = 0x04 << SYSCONFIG_BRDTYPE_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDTYPE_BPS     = 0x05 << SYSCONFIG_BRDTYPE_SHIFT;
+constexpr uint32_t SYSCONFIG_BRDTYPE_LC3DTV  = 0x06 << SYSCONFIG_BRDTYPE_SHIFT; // Retail UltimateTV also called LC3-SAT, Mercury, DSS and "Elmer". No idea why so many names, probably a lot of hands in the pot by the point this was being dreamed up.
+constexpr uint32_t SYSCONFIG_BRDTYPE_OTHER   = 0x07 << SYSCONFIG_BRDTYPE_SHIFT; // "Thompson - eTV" when the SYSCONFIG_BRDREV is 0. The firmware sets board type = 9 when the CHIPID is CHIPID_ASIC_UTVDEV
+// Board revision. LC2 R1211+R1210+R1209+R1208 (lo+hi+hi+hi), UTV R1211+R1210+R1209+R1208 (lo+hi+hi+lo)
+constexpr uint32_t SYSCONFIG_BRDREV_SHIFT    = 8;
+constexpr uint32_t SYSCONFIG_BRDREV_MASK     = 0x0f << SYSCONFIG_BRDREV_SHIFT;
+//
+constexpr uint32_t SYSCONFIG_UNKNOWN7        = 1 << 7; // LC2 R1207 (lo), UTV R1207 (lo) unknown what this is, probably unused or reserved
+constexpr uint32_t SYSCONFIG_UNKNOWN6        = 1 << 6; // LC2 R1206 (lo), UTV R1206 (lo) unknown what this is, probably unused or reserved
+constexpr uint32_t SYSCONFIG_VIDNOINVERT     = 1 << 5; // LC2 R1205 (lo), UTV R1205 (hi). for the UTV/SOLO2: 0=video DAC output is inverted, 1=normal. Ignored by the firmware on board types 0-5
+constexpr uint32_t SYSCONFIG_CPUENHANCED     = 1 << 4; // LC2 R1204 (lo), UTV R1204 (hi). for the UTV/SOLO2: 1=enhanced CPU interface, used with external bridge chips (CPU bus master)
+constexpr uint32_t SYSCONFIG_PAL             = 1 << 3; // LC2 R1203 (lo) [this is also R1224+J1202], UTV R1203 (lo). 0=use NTSC mode, 1=use PAL mode
+constexpr uint32_t SYSCONFIG_FLASH           = 1 << 2; // LC2 R1202 (lo) [this is also R1223+J1201], UTV R1202 (lo). 0=hard disk, 1=flash (no hard disk)
+constexpr uint32_t SYSCONFIG_UNKNOWN1        = 1 << 1; // UTV R1201 (hi) unknown what this is, probably unused or reserved
+constexpr uint32_t SYSCONFIG_ROM16           = 1 << 0; // UTV R1200 (hi) for the UTV/SOLO2: 0=ROM use 8-bit data mode, 1=ROM use 16-bit data mode
 
 constexpr uint32_t CHPCNTL_WDENAB_MASK     = 0x03 << 30;
 constexpr uint32_t CHPCNTL_WDENAB_SEQ0     = 0x00 << 30;
