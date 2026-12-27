@@ -1805,7 +1805,7 @@ inline bool mips3_device::RDOUBLE(offs_t address, uint64_t *result)
 			*result = cached;
 			return true;
 		}
-		*result = m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff));
+		*result = order_qword(m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff)));
 
 		if (take_bus_error())
 			return false;
@@ -1842,7 +1842,7 @@ inline bool mips3_device::RDOUBLE_MASKED(offs_t address, uint64_t *result, uint6
 			*result = cached;
 			return true;
 		}
-		*result = m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff), mem_mask);
+		*result = order_qword(m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff), order_qword(mem_mask)));
 
 		if (take_bus_error())
 			return false;
@@ -2030,7 +2030,7 @@ inline bool mips3_device::WDOUBLE(offs_t address, uint64_t data)
 	{
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 8, data, ~u64(0)))
 			return true;
-		m_program->write_qword((tlbval & ~0xfff) | (address & 0xfff), data);
+		m_program->write_qword((tlbval & ~0xfff) | (address & 0xfff), order_qword(data));
 	}
 	else
 	{
@@ -2062,7 +2062,7 @@ inline void mips3_device::WDOUBLE_MASKED(offs_t address, uint64_t data, uint64_t
 	{
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 8, data, mem_mask))
 			return;
-		m_program->write_qword((tlbval & ~0xfff)  | (address & 0xfff), data, mem_mask);
+		m_program->write_qword((tlbval & ~0xfff)  | (address & 0xfff), order_qword(data), order_qword(mem_mask));
 	}
 	else
 	{
@@ -2213,7 +2213,7 @@ inline bool r4650_device::RDOUBLE(offs_t address, uint64_t *result)
 	}
 	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
 	{
-		*result = m_program->read_qword(address);
+		*result = order_qword(m_program->read_qword(address));
 		if (take_bus_error())
 			return false;
 		else
@@ -2226,7 +2226,7 @@ inline bool r4650_device::RDOUBLE(offs_t address, uint64_t *result)
 		*result = 0;
 		return false;
 	}
-	*result = m_program->read_qword(address + m_core->cpr[0][COP0_R4650_DBase]);
+	*result = order_qword(m_program->read_qword(address + m_core->cpr[0][COP0_R4650_DBase]));
 	if (take_bus_error())
 		return false;
 	else
@@ -2242,7 +2242,7 @@ inline bool r4650_device::RDOUBLE_MASKED(offs_t address, uint64_t *result, uint6
 	}
 	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
 	{
-		*result = m_program->read_qword(address, mem_mask);
+		*result = order_qword(m_program->read_qword(address, order_qword(mem_mask)));
 		if (take_bus_error())
 			return false;
 		else
@@ -2255,7 +2255,7 @@ inline bool r4650_device::RDOUBLE_MASKED(offs_t address, uint64_t *result, uint6
 		*result = 0;
 		return false;
 	}
-	*result = m_program->read_qword(address + m_core->cpr[0][COP0_R4650_DBase], mem_mask);
+	*result = order_qword(m_program->read_qword(address + m_core->cpr[0][COP0_R4650_DBase], order_qword(mem_mask)));
 	if (take_bus_error())
 		return false;
 	else
@@ -2337,14 +2337,14 @@ inline bool r4650_device::WDOUBLE(offs_t address, uint64_t data)
 		return false;
 	}
 	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
-		m_program->write_qword(address, data);
+		m_program->write_qword(address, order_qword(data));
 	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
 	{
 		generate_address_error(EXCEPTION_ADDRSTORE, address);
 		return false;
 	}
 	else
-		m_program->write_qword(address + m_core->cpr[0][COP0_R4650_DBase], data);
+		m_program->write_qword(address + m_core->cpr[0][COP0_R4650_DBase], order_qword(data));
 	return true;
 }
 
@@ -2355,11 +2355,11 @@ inline void r4650_device::WDOUBLE_MASKED(offs_t address, uint64_t data, uint64_t
 		return;
 	}
 	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
-		m_program->write_qword(address, data, mem_mask);
+		m_program->write_qword(address, order_qword(data), order_qword(mem_mask));
 	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
 		generate_address_error(EXCEPTION_ADDRSTORE, address);
 	else
-		m_program->write_qword(address + m_core->cpr[0][COP0_R4650_DBase], data, mem_mask);
+		m_program->write_qword(address + m_core->cpr[0][COP0_R4650_DBase], order_qword(data), order_qword(mem_mask));
 }
 
 inline bool r5900_device::WBYTE(offs_t address, uint8_t data)

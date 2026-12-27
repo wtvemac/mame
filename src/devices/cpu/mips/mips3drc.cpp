@@ -1451,6 +1451,13 @@ void mips3_device::static_generate_memory_rw(drcuml_block &block, uml::code_labe
 			break;
 
 		case 8:
+		{
+			const bool swap_halves = qword_halves_swapped();
+			if (swap_halves && iswrite)
+				UML_DROR(block, I1, I1, 32);                                         // dror    i1,i1,32
+			if (swap_halves && ismasked)
+				UML_DROR(block, I2, I2, 32);                                         // dror    i2,i2,32
+
 			if (iswrite)
 			{
 				if (!ismasked)
@@ -1464,8 +1471,12 @@ void mips3_device::static_generate_memory_rw(drcuml_block &block, uml::code_labe
 					UML_DREAD_NOFP(block, I0, I0, SIZE_QWORD, SPACE_PROGRAM);            // dread   i0,i0,program_qword
 				else
 					UML_DREADM_NOFP(block, I0, I0, I2, SIZE_QWORD, SPACE_PROGRAM);       // dreadm  i0,i0,i2,program_qword
+
+				if (swap_halves)
+					UML_DROR(block, I0, I0, 32);                                         // dror    i0,i0,32
 			}
 			break;
+		}
 	}
 
 	if (DEBUG_MEMORY_ACCESS)

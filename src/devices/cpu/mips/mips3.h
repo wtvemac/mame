@@ -342,6 +342,10 @@ public:
 	void set_endianness(endianness_t endianness);
 	endianness_t get_endianness();
 
+	// These allows 64-bit reads and writes to correct itself if the endian changes via set_endianness (WebTV's UltimateTV drivers does this)
+	bool qword_halves_swapped() const { return m_data_bits == 32 && m_bigendian != (m_program->starting_endianness() == ENDIANNESS_BIG); }
+	uint64_t order_qword(uint64_t data) const { return qword_halves_swapped() ? ((data << 32) | (data >> 32)) : data; }
+
 protected:
 	// device_t implementation
 	virtual void device_start() override ATTR_COLD;
