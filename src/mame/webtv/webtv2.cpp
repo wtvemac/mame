@@ -554,7 +554,8 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 
 void webtv2_state::base_addrmap(address_map &map)
 {
-	map.global_mask(0x1fffffff);
+	// The Echostar firmware TLB table maps virtual 0x10000000 to physical 0x80000000 so bit 31 needs to be available
+	map.global_mask((m_device_config & webtv2_state::HAN) ? 0x9fffffff : 0x1fffffff);
 
 	uint32_t usable_ram_size = std::min((uint32_t)m_ram_size, MAX_RAM_SIZE);
 	if (usable_ram_size == MAX_RAM_SIZE)
@@ -567,7 +568,7 @@ void webtv2_state::base_addrmap(address_map &map)
 	if (m_device_config & webtv2_state::DISK)
 	{
 		if (m_device_config & webtv2_state::HAN)
-			map(0x10000000, 0x100003ff).m(m_hanasic, FUNC(han_asic_device::map));
+			map(0x80000000, 0x800003ff).m(m_hanasic, FUNC(han_asic_device::map));
 		else
 			map(0x1e400000, 0x1e80001f).m(m_soloasic, FUNC(solo_asic_device::ide_map));
 
@@ -1498,8 +1499,7 @@ void webtv2_state::webtv2_estar(machine_config& config)
 {
 	build_webtv_device(
 		config,
-		//MIPS_RM5230_BE,
-		MIPS_R4640_BE, // Using R4640 to get around TLB issues. Seems to work the same anyway.
+		MIPS_RM5230_BE,
 		CPU_167MHZ,
 		MEM_16MB,
 		MEM_2MB,
