@@ -120,6 +120,8 @@ void solo_asic_audio_device::device_reset()
 	m_aud_lsample = 0;
 	m_aud_rsample = 0;
 	m_aud_max_sval = 0x8000;
+	m_aud_fade_step_idx = 0;
+	m_aud_fade_enabled = false;
 
 	m_aud_ocstart = 0x0;
 	m_aud_ocsize = 0x0;
@@ -971,7 +973,7 @@ void solo_asic_audio_device::audio_output_update(sound_stream &stream)
 		int16_t lsample = 0;
 		int16_t rsample = 0;
 
-		if(m_aud_fade_enabled)
+		if(!m_aud_fade_enabled)
 		{
 			m_aud_fade_step_idx = solo_asic_audio_device::AUDIO_FADE_WINDOW;
 			m_aud_fade_enabled = true;
