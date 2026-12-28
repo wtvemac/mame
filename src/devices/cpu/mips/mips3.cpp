@@ -20,6 +20,7 @@
 
 #include <bit>
 #include <cmath>
+#include <type_traits>
 
 #define ENABLE_EE_ELF_LOADER        (0)
 #define ENABLE_EE_DECI2             (0)
@@ -186,6 +187,12 @@ mips3_device::mips3_device(const machine_config &mconfig, device_type type, cons
 	, c_dcache_size(0)
 	, c_secondary_cache_line_size(0)
 	, m_fastram_select(0)
+	, m_interp_fastram_select(0)
+	, m_fetch_page(FETCH_PAGE_NONE)
+	, m_fetch_base(nullptr)
+	, m_fetch_physical(0)
+	, m_fetch_simple(false)
+	, m_fetch_wait_pc(NO_WAIT_LOOP)
 	, m_debugger_temp(0)
 	, m_drcuml(*this, DRC_CACHE_SIZE + sizeof(internal_mips3_state) + 0x800000)
 	, m_drcfe(nullptr)
@@ -358,6 +365,7 @@ void mips3_device::generate_exception(int exception, int backup)
 
 		/* set the exception level */
 		SR |= SR_EXL;
+		fetch_page_invalidate();
 	}
 	else
 	{
@@ -1299,6 +1307,7 @@ endianness_t mips3_device::get_endianness()
 void mips3_device::set_endianness(endianness_t endianness)
 {
 	this->m_bigendian = (endianness == ENDIANNESS_BIG);
+	fetch_page_invalidate();
 
 	this->m_lwl = (this->m_bigendian ? &mips3_device::lwl_be : &mips3_device::lwl_le);
 	this->m_lwr = (this->m_bigendian ? &mips3_device::lwr_be : &mips3_device::lwr_le);
@@ -1608,6 +1617,92 @@ void mips3_device::handle_cache(uint32_t op)
 
 
 /***************************************************************************
+    Interpreter fast RAM
+***************************************************************************/
+
+template <unsigned Size, bool Write>
+inline uint8_t *mips3_device::fastram_base(offs_t physical) const
+{
+	for (uint32_t ramnum = 0; ramnum < m_interp_fastram_select; ramnum++)
+	{
+		const auto &ram = m_fastram[ramnum];
+
+		if (physical >= ram.start && (physical | (Size - 1)) <= ram.end && !(Write && ram.readonly))
+			return ram.offset_base8;
+	}
+
+	return nullptr;
+}
+
+template <typename T>
+inline bool mips3_device::fastram_read(offs_t physical, T &data) const
+{
+	const uint8_t *const base = fastram_base<sizeof(T), false>(physical);
+	if (!base)
+		return false;
+
+	if constexpr (sizeof(T) == 1)
+	{
+		data = base[physical ^ m_byte_xor];
+	}
+	else if constexpr (sizeof(T) == 2)
+	{
+		data = *reinterpret_cast<const uint16_t *>(base + (physical ^ m_word_xor));
+	}
+	else if constexpr (sizeof(T) == 4)
+	{
+		data = *reinterpret_cast<const uint32_t *>(base + (physical ^ m_dword_xor));
+	}
+	else
+	{
+		const uint32_t first = *reinterpret_cast<const uint32_t *>(base + (physical ^ m_dword_xor));
+		const uint32_t second = *reinterpret_cast<const uint32_t *>(base + ((physical | 4) ^ m_dword_xor));
+
+		data = m_bigendian ? ((uint64_t(first) << 32) | second) : ((uint64_t(second) << 32) | first);
+	}
+
+	return true;
+}
+
+template <typename T>
+inline bool mips3_device::fastram_write(offs_t physical, T data)
+{
+	uint8_t *const base = fastram_base<sizeof(T), true>(physical);
+	if (!base)
+		return false;
+
+	if constexpr (sizeof(T) == 1)
+	{
+		base[physical ^ m_byte_xor] = data;
+	}
+	else if constexpr (sizeof(T) == 2)
+	{
+		*reinterpret_cast<uint16_t *>(base + (physical ^ m_word_xor)) = data;
+	}
+	else if constexpr (sizeof(T) == 4)
+	{
+		*reinterpret_cast<uint32_t *>(base + (physical ^ m_dword_xor)) = data;
+	}
+	else
+	{
+		*reinterpret_cast<uint32_t *>(base + (physical ^ m_dword_xor)) = uint32_t(m_bigendian ? (data >> 32) : data);
+		*reinterpret_cast<uint32_t *>(base + ((physical | 4) ^ m_dword_xor)) = uint32_t(m_bigendian ? data : (data >> 32));
+	}
+
+	return true;
+}
+
+template <typename T>
+inline bool mips3_device::fastram_write(offs_t physical, T data, T mem_mask)
+{
+	T previous;
+
+	return fastram_base<sizeof(T), true>(physical) && fastram_read(physical, previous) && fastram_write(physical, T((previous & ~mem_mask) | (data & mem_mask)));
+}
+
+
+
+/***************************************************************************
     TLB HANDLING
 ***************************************************************************/
 
@@ -1628,16 +1723,13 @@ inline bool mips3_device::RBYTE(offs_t address, uint32_t *result)
 			return true;
 		}
 		const uint32_t tlbaddress = (tlbval & ~0xfff) | (address & 0xfff);
-		for (int ramnum = 0; ramnum < m_fastram_select; ramnum++)
+		uint8_t fast;
+		if (fastram_read(tlbaddress, fast))
 		{
-			if (tlbaddress < m_fastram[ramnum].start || tlbaddress > m_fastram[ramnum].end)
-			{
-				continue;
-			}
-			*result = m_fastram[ramnum].offset_base8[tlbaddress ^ m_byte_xor];
+			*result = fast;
 			return true;
 		}
-		*result = m_program->read_byte(tlbaddress);
+		*result = m_program->read_byte(order_address(tlbaddress, 1));
 
 		if (take_bus_error())
 			return false;
@@ -1675,16 +1767,13 @@ inline bool mips3_device::RHALF(offs_t address, uint32_t *result)
 			return true;
 		}
 		const uint32_t tlbaddress = (tlbval & ~0xfff) | (address & 0xfff);
-		for (int ramnum = 0; ramnum < m_fastram_select; ramnum++)
+		uint16_t fast;
+		if (fastram_read(tlbaddress, fast))
 		{
-			if (tlbaddress < m_fastram[ramnum].start || tlbaddress > m_fastram[ramnum].end)
-			{
-				continue;
-			}
-			*result = m_fastram[ramnum].offset_base16[(tlbaddress ^ m_word_xor) >> 1];
+			*result = fast;
 			return true;
 		}
-		*result = m_program->read_word(tlbaddress);
+		*result = m_program->read_word(order_address(tlbaddress, 2));
 
 		if (take_bus_error())
 			return false;
@@ -1722,19 +1811,20 @@ inline bool mips3_device::RWORD(offs_t address, uint32_t *result, bool insn)
 			return true;
 		}
 		const uint32_t tlbaddress = (tlbval & ~0xfff) | (address & 0xfff);
-		for (int ramnum = 0; ramnum < m_fastram_select; ramnum++)
+		uint32_t fast;
+		if (fastram_read(tlbaddress, fast))
 		{
-			if (tlbaddress < m_fastram[ramnum].start || tlbaddress > m_fastram[ramnum].end)
-			{
-				continue;
-			}
-			*result = m_fastram[ramnum].offset_base32[(tlbaddress ^ m_dword_xor) >> 2];
+			*result = fast;
+
 			return true;
 		}
-		*result = m_program->read_dword(tlbaddress);
+		else
+		{
+			*result = m_program->read_dword(tlbaddress);
 
-		if (take_bus_error(insn))
-			return false;
+			if (take_bus_error(insn))
+				return false;
+		}
 	}
 	else
 	{
@@ -1768,10 +1858,17 @@ inline bool mips3_device::RWORD_MASKED(offs_t address, uint32_t *result, uint32_
 			*result = cached;
 			return true;
 		}
-		*result = m_program->read_dword((tlbval & ~0xfff) | (address & 0xfff), mem_mask);
+		else if (fastram_read((tlbval & ~0xfff) | (address & 0xfff), *result))
+		{
+			return true;
+		}
+		else
+		{
+			*result = m_program->read_dword((tlbval & ~0xfff) | (address & 0xfff), mem_mask);
 
-		if (take_bus_error())
-			return false;
+			if (take_bus_error())
+				return false;
+		}
 	}
 	else
 	{
@@ -1805,10 +1902,17 @@ inline bool mips3_device::RDOUBLE(offs_t address, uint64_t *result)
 			*result = cached;
 			return true;
 		}
-		*result = order_qword(m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff)));
+		else if (fastram_read((tlbval & ~0xfff) | (address & 0xfff), *result))
+		{
+			return true;
+		}
+		else
+		{
+			*result = order_qword(m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff)));
 
-		if (take_bus_error())
-			return false;
+			if (take_bus_error())
+				return false;
+		}
 	}
 	else
 	{
@@ -1842,10 +1946,17 @@ inline bool mips3_device::RDOUBLE_MASKED(offs_t address, uint64_t *result, uint6
 			*result = cached;
 			return true;
 		}
-		*result = order_qword(m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff), order_qword(mem_mask)));
+		else if (fastram_read((tlbval & ~0xfff) | (address & 0xfff), *result))
+		{
+			return true;
+		}
+		else
+		{
+			*result = order_qword(m_program->read_qword((tlbval & ~0xfff) | (address & 0xfff), order_qword(mem_mask)));
 
-		if (take_bus_error())
-			return false;
+			if (take_bus_error())
+				return false;
+		}
 	}
 	else
 	{
@@ -1875,16 +1986,10 @@ inline bool mips3_device::WBYTE(offs_t address, uint8_t data)
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 1, data, ~u64(0)))
 			return true;
 		const uint32_t tlbaddress = (tlbval & ~0xfff) | (address & 0xfff);
-		for (int ramnum = 0; ramnum < m_fastram_select; ramnum++)
-		{
-			if (m_fastram[ramnum].readonly == true || tlbaddress < m_fastram[ramnum].start || tlbaddress > m_fastram[ramnum].end)
-			{
-				continue;
-			}
-			m_fastram[ramnum].offset_base8[tlbaddress ^ m_byte_xor] = data;
+		if (fastram_write(tlbaddress, data))
 			return true;
-		}
-		m_program->write_byte(tlbaddress, data);
+		else
+			m_program->write_byte(order_address(tlbaddress, 1), data);
 	}
 	else
 	{
@@ -1917,16 +2022,10 @@ inline bool mips3_device::WHALF(offs_t address, uint16_t data)
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 2, data, ~u64(0)))
 			return true;
 		const uint32_t tlbaddress = (tlbval & ~0xfff) | (address & 0xfff);
-		for (int ramnum = 0; ramnum < m_fastram_select; ramnum++)
-		{
-			if (m_fastram[ramnum].readonly == true || tlbaddress < m_fastram[ramnum].start || tlbaddress > m_fastram[ramnum].end)
-			{
-				continue;
-			}
-			m_fastram[ramnum].offset_base16[(tlbaddress ^ m_word_xor) >> 1] = data;
+		if (fastram_write(tlbaddress, data))
 			return true;
-		}
-		m_program->write_word(tlbaddress, data);
+		else
+			m_program->write_word(order_address(tlbaddress, 2), data);
 	}
 	else
 	{
@@ -1959,16 +2058,10 @@ inline bool mips3_device::WWORD(offs_t address, uint32_t data)
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 4, data, ~u64(0)))
 			return true;
 		const uint32_t tlbaddress = (tlbval & ~0xfff) | (address & 0xfff);
-		for (int ramnum = 0; ramnum < m_fastram_select; ramnum++)
-		{
-			if (m_fastram[ramnum].readonly == true || tlbaddress < m_fastram[ramnum].start || tlbaddress > m_fastram[ramnum].end)
-			{
-				continue;
-			}
-			m_fastram[ramnum].offset_base32[(tlbaddress ^ m_dword_xor) >> 2] = data;
+		if (fastram_write(tlbaddress, data))
 			return true;
-		}
-		m_program->write_dword(tlbaddress, data);
+		else
+			m_program->write_dword(tlbaddress, data);
 	}
 	else
 	{
@@ -2000,7 +2093,10 @@ inline void mips3_device::WWORD_MASKED(offs_t address, uint32_t data, uint32_t m
 	{
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 4, data, mem_mask))
 			return;
-		m_program->write_dword((tlbval & ~0xfff) | (address & 0xfff), data, mem_mask);
+		else if (fastram_write((tlbval & ~0xfff) | (address & 0xfff), data, mem_mask))
+			return;
+		else
+			m_program->write_dword((tlbval & ~0xfff) | (address & 0xfff), data, mem_mask);
 	}
 	else
 	{
@@ -2030,7 +2126,10 @@ inline bool mips3_device::WDOUBLE(offs_t address, uint64_t data)
 	{
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 8, data, ~u64(0)))
 			return true;
-		m_program->write_qword((tlbval & ~0xfff) | (address & 0xfff), order_qword(data));
+		else if (fastram_write((tlbval & ~0xfff) | (address & 0xfff), data))
+			return true;
+		else
+			m_program->write_qword((tlbval & ~0xfff) | (address & 0xfff), order_qword(data));
 	}
 	else
 	{
@@ -2062,7 +2161,10 @@ inline void mips3_device::WDOUBLE_MASKED(offs_t address, uint64_t data, uint64_t
 	{
 		if (m_dcache_geometry && dcache_line_write(address, (tlbval & ~0xfff) | (address & 0xfff), 8, data, mem_mask))
 			return;
-		m_program->write_qword((tlbval & ~0xfff)  | (address & 0xfff), order_qword(data), order_qword(mem_mask));
+		else if (fastram_write((tlbval & ~0xfff) | (address & 0xfff), data, mem_mask))
+			return;
+		else
+			m_program->write_qword((tlbval & ~0xfff) | (address & 0xfff), order_qword(data), order_qword(mem_mask));
 	}
 	else
 	{
@@ -2081,285 +2183,238 @@ inline void mips3_device::WDOUBLE_MASKED(offs_t address, uint64_t data, uint64_t
 	}
 }
 
+inline bool r4650_device::data_address(offs_t &address, uint32_t size, bool iswrite)
+{
+	if (!address_error_check(address, size, iswrite))
+		return false;
+
+	if ((SR & SR_KSU_USER) != SR_KSU_KERNEL)
+	{
+		if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
+		{
+			generate_address_error(iswrite ? EXCEPTION_ADDRSTORE : EXCEPTION_ADDRLOAD, address);
+
+			return false;
+		}
+		else
+		{
+			address += m_core->cpr[0][COP0_R4650_DBase];
+		}
+	}
+
+	return true;
+}
+
 inline bool r4650_device::RBYTE(offs_t address, uint32_t *result)
 {
-	if (!address_error_check(address, 1, false))
+	if (!data_address(address, 1, false))
 	{
 		*result = 0;
+
 		return false;
 	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
-	{
-		*result = m_program->read_byte(address);
-
-		if (take_bus_error())
-			return false;
-		else
-			return true;
-	}
-
-	if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRLOAD, address);
-		*result = 0;
-		return false;
-	}
-	*result = m_program->read_byte(address + m_core->cpr[0][COP0_R4650_DBase]);
-
-	if (take_bus_error())
-		return false;
 	else
-		return true;
+	{
+		uint8_t fast;
+		if (fastram_read(fastram_address(address), fast))
+		{
+			*result = fast;
+
+			return true;
+		}
+		else
+		{
+			*result = m_program->read_byte(order_address(address, 1));
+	
+			return !take_bus_error();
+		}
+	}
 }
 
 inline bool r4650_device::RHALF(offs_t address, uint32_t *result)
 {
-	if (!address_error_check(address, 2, false))
+	if (!data_address(address, 2, false))
 	{
 		*result = 0;
-		return false;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
-	{
-		*result = m_program->read_word(address);
 
-		if (take_bus_error())
-			return false;
-		else
-			return true;
-	}
-
-	if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRLOAD, address);
-		*result = 0;
 		return false;
 	}
-	*result = m_program->read_word(address + m_core->cpr[0][COP0_R4650_DBase]);
-	if (take_bus_error())
-		return false;
 	else
-		return true;
+	{
+		uint16_t fast;
+		if (fastram_read(fastram_address(address), fast))
+		{
+			*result = fast;
+
+			return true;
+		}
+		else
+		{
+			*result = m_program->read_word(order_address(address, 2));
+
+			return !take_bus_error();
+		}
+	}
 }
 
 inline bool r4650_device::RWORD(offs_t address, uint32_t *result, bool insn)
 {
-	if (!address_error_check(address, 4, false))
+	if (insn)
+	{
+		if (!address_error_check(address, 4, false))
+		{
+			*result = 0;
+
+			return false;
+		}
+		if ((SR & SR_KSU_USER) != SR_KSU_KERNEL)
+		{
+			if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_IBound])
+			{
+				generate_address_error(EXCEPTION_ADDRLOAD, address);
+				*result = 0;
+				return false;
+			}
+			address += m_core->cpr[0][COP0_R4650_IBase];
+		}
+	}
+	else if (!data_address(address, 4, false))
 	{
 		*result = 0;
+
 		return false;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
-	{
-		*result = m_program->read_dword(address);
-		if (take_bus_error(insn))
-			return false;
-		else
-			return true;
 	}
 
-	static const uint32_t BASE_INDICES[2] = { COP0_R4650_DBase, COP0_R4650_IBase };
-	static const uint32_t BOUND_INDICES[2] = { COP0_R4650_DBound, COP0_R4650_IBound };
-	const uint32_t base = m_core->cpr[0][BASE_INDICES[insn]];
-	const uint32_t bound = m_core->cpr[0][BOUND_INDICES[insn]];
-	if ((address & 0xfffff000) > bound)
+	if (fastram_read(fastram_address(address), *result))
 	{
-		generate_address_error(EXCEPTION_ADDRLOAD, address);
-		*result = 0;
-		return false;
-	}
-	*result = m_program->read_dword(address + base);
-	if (take_bus_error(insn))
-		return false;
-	else
 		return true;
+	}
+	else
+	{
+		*result = m_program->read_dword(address);
+
+		return !take_bus_error(insn);
+	}
 }
 
 inline bool r4650_device::RWORD_MASKED(offs_t address, uint32_t *result, uint32_t mem_mask)
 {
-	if (!address_error_check(address, 1, false))
+	if (!data_address(address, 1, false))
 	{
 		*result = 0;
+
 		return false;
 	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
+	else if (fastram_read(fastram_address(address), *result))
+	{
+		return true;
+	}
+	else
 	{
 		*result = m_program->read_dword(address, mem_mask);
-		if (take_bus_error())
-			return false;
-		else
-			return true;
-	}
 
-	if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRLOAD, address);
-		*result = 0;
-		return false;
+		return !take_bus_error();
 	}
-	*result = m_program->read_dword(address + m_core->cpr[0][COP0_R4650_DBase], mem_mask);
-	if (take_bus_error())
-		return false;
-	else
-		return true;
 }
 
 inline bool r4650_device::RDOUBLE(offs_t address, uint64_t *result)
 {
-	if (!address_error_check(address, 8, false))
+	if (!data_address(address, 8, false))
 	{
 		*result = 0;
+
 		return false;
 	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
+	else if (fastram_read(fastram_address(address), *result))
+	{
+		return true;
+	}
+	else
 	{
 		*result = order_qword(m_program->read_qword(address));
-		if (take_bus_error())
-			return false;
-		else
-			return true;
-	}
 
-	if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRLOAD, address);
-		*result = 0;
-		return false;
+		return !take_bus_error();
 	}
-	*result = order_qword(m_program->read_qword(address + m_core->cpr[0][COP0_R4650_DBase]));
-	if (take_bus_error())
-		return false;
-	else
-		return true;
 }
 
 inline bool r4650_device::RDOUBLE_MASKED(offs_t address, uint64_t *result, uint64_t mem_mask)
 {
-	if (!address_error_check(address, 1, false))
+	if (!data_address(address, 1, false))
 	{
 		*result = 0;
+
 		return false;
 	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
+	else if (fastram_read(fastram_address(address), *result))
+	{
+		return true;
+	}
+	else
 	{
 		*result = order_qword(m_program->read_qword(address, order_qword(mem_mask)));
-		if (take_bus_error())
-			return false;
-		else
-			return true;
-	}
 
-	if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRLOAD, address);
-		*result = 0;
-		return false;
+		return !take_bus_error();
 	}
-	*result = order_qword(m_program->read_qword(address + m_core->cpr[0][COP0_R4650_DBase], order_qword(mem_mask)));
-	if (take_bus_error())
-		return false;
-	else
-		return true;
 }
 
 inline bool r4650_device::WBYTE(offs_t address, uint8_t data)
 {
-	if (!address_error_check(address, 1, true))
-	{
+	if (!data_address(address, 1, true))
 		return false;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
-		m_program->write_byte(address, data);
-	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRSTORE, address);
-		return false;
-	}
-	else
-		m_program->write_byte(address + m_core->cpr[0][COP0_R4650_DBase], data);
+
+	if (!fastram_write(fastram_address(address), data))
+		m_program->write_byte(order_address(address, 1), data);
+
 	return true;
 }
 
 inline bool r4650_device::WHALF(offs_t address, uint16_t data)
 {
-	if (!address_error_check(address, 2, true))
-	{
+	if (!data_address(address, 2, true))
 		return false;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
-		m_program->write_word(address, data);
-	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRSTORE, address);
-		return false;
-	}
-	else
-		m_program->write_word(address + m_core->cpr[0][COP0_R4650_DBase], data);
+
+	if (!fastram_write(fastram_address(address), data))
+		m_program->write_word(order_address(address, 2), data);
+
 	return true;
 }
 
 inline bool r4650_device::WWORD(offs_t address, uint32_t data)
 {
-	if (!address_error_check(address, 4, true))
-	{
+	if (!data_address(address, 4, true))
 		return false;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
+
+	if (!fastram_write(fastram_address(address), data))
 		m_program->write_dword(address, data);
-	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRSTORE, address);
-		return false;
-	}
-	else
-		m_program->write_dword(address + m_core->cpr[0][COP0_R4650_DBase], data);
+
 	return true;
 }
 
 inline void r4650_device::WWORD_MASKED(offs_t address, uint32_t data, uint32_t mem_mask)
 {
-	if (!address_error_check(address, 1, true))
-	{
+	if (!data_address(address, 1, true))
 		return;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
+
+	if (!fastram_write(fastram_address(address), data, mem_mask))
 		m_program->write_dword(address, data, mem_mask);
-	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-		generate_address_error(EXCEPTION_ADDRSTORE, address);
-	else
-		m_program->write_dword(address + m_core->cpr[0][COP0_R4650_DBase], data, mem_mask);
 }
 
 inline bool r4650_device::WDOUBLE(offs_t address, uint64_t data)
 {
-	if (!address_error_check(address, 8, true))
-	{
+	if (!data_address(address, 8, true))
 		return false;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
+	if (!fastram_write(fastram_address(address), data))
 		m_program->write_qword(address, order_qword(data));
-	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-	{
-		generate_address_error(EXCEPTION_ADDRSTORE, address);
-		return false;
-	}
-	else
-		m_program->write_qword(address + m_core->cpr[0][COP0_R4650_DBase], order_qword(data));
 	return true;
 }
 
 inline void r4650_device::WDOUBLE_MASKED(offs_t address, uint64_t data, uint64_t mem_mask)
 {
-	if (!address_error_check(address, 1, true))
-	{
+	if (!data_address(address, 1, true))
 		return;
-	}
-	if ((SR & SR_KSU_USER) == SR_KSU_KERNEL)
+
+	if (!fastram_write(fastram_address(address), data, mem_mask))
 		m_program->write_qword(address, order_qword(data), order_qword(mem_mask));
-	else if ((address & 0xfffff000) > m_core->cpr[0][COP0_R4650_DBound])
-		generate_address_error(EXCEPTION_ADDRSTORE, address);
-	else
-		m_program->write_qword(address + m_core->cpr[0][COP0_R4650_DBase], order_qword(data), order_qword(mem_mask));
 }
 
 inline bool r5900_device::WBYTE(offs_t address, uint8_t data)
@@ -2369,7 +2424,7 @@ inline bool r5900_device::WBYTE(offs_t address, uint8_t data)
 		return false;
 	}
 	if (address >= 0x70000000 && address < 0x70004000)
-		m_program->write_byte(address, data);
+		m_program->write_byte(order_address(address, 1), data);
 	else
 		return mips3_device::WBYTE(address, data);
 	return true;
@@ -2382,7 +2437,7 @@ inline bool r5900_device::WHALF(offs_t address, uint16_t data)
 		return false;
 	}
 	if (address >= 0x70000000 && address < 0x70004000)
-		m_program->write_word(address, data);
+		m_program->write_word(order_address(address, 2), data);
 	else
 		return mips3_device::WHALF(address, data);
 	return true;
@@ -2507,7 +2562,7 @@ inline bool r5900_device::RBYTE(offs_t address, uint32_t *result)
 	}
 	if (address >= 0x70000000 && address < 0x70004000)
 	{
-		*result = m_program->read_byte(address);
+		*result = m_program->read_byte(order_address(address, 1));
 		return true;
 	}
 	return mips3_device::RBYTE(address, result);
@@ -2522,7 +2577,7 @@ inline bool r5900_device::RHALF(offs_t address, uint32_t *result)
 	}
 	if (address >= 0x70000000 && address < 0x70004000)
 	{
-		*result = m_program->read_word(address);
+		*result = m_program->read_word(order_address(address, 2));
 		return true;
 	}
 	return mips3_device::RHALF(address, result);
@@ -2695,6 +2750,7 @@ void r4650_device::set_cop0_reg(int idx, uint64_t val)
 		case COP0_R4650_DBase:
 		case COP0_R4650_DBound:
 			m_core->cpr[0][idx] = val;
+			fetch_page_invalidate();
 			break;
 		default:
 			mips3_device::set_cop0_reg(idx, val);
@@ -2732,6 +2788,7 @@ void mips3_device::set_cop0_reg(int idx, uint64_t val)
 //          if (val & 0xe0)
 //              fatalerror("System set 64-bit addressing mode, SR=%08X\n", val);
 			m_core->cpr[0][idx] = val;
+			fetch_page_invalidate();
 			if (diff & 0x8000)
 				mips3com_update_cycle_counting();
 			check_irqs();
@@ -2912,6 +2969,7 @@ void mips3_device::handle_cop0(uint32_t op)
 						m_core->pc = m_core->cpr[0][COP0_EPC];
 						SR &= ~SR_EXL;
 					}
+					fetch_page_invalidate();
 					check_irqs();
 					m_core->llbit = 0;
 					break;
@@ -4146,7 +4204,7 @@ void r5900_device::handle_multu(uint32_t op)
 	if (RDREG) RDVAL64 = LOVAL64;
 }
 
-void mips3_device::handle_special(uint32_t op)
+ATTR_FORCE_INLINE inline void mips3_device::handle_special(uint32_t op)
 {
 	switch (op & 63)
 	{
@@ -5852,6 +5910,497 @@ void mips3_device::execute_run()
 		return;
 	}
 
+	run_interpreter();
+}
+
+void mips3_device::run_interpreter()
+{
+	execute_interpreter<mips3_device>();
+}
+
+void r4650_device::run_interpreter()
+{
+	execute_interpreter<r4650_device>();
+}
+
+void r5900_device::run_interpreter()
+{
+	execute_interpreter<r5900_device>();
+}
+
+
+// get where an instruction that was just fetched without an exception came from, as a physical address and as a fast RAM address
+bool mips3_device::fetch_translate(offs_t address, offs_t &physical, offs_t &fastram) const
+{
+	physical = (vtlb_table()[address >> MIPS3_MIN_PAGE_SHIFT] & ~0xfff) | (address & 0xfff);
+
+	fastram = physical;
+
+	return true;
+}
+
+bool r4650_device::fetch_translate(offs_t address, offs_t &physical, offs_t &fastram) const
+{
+	physical = address;
+
+	if ((SR & SR_KSU_USER) != SR_KSU_KERNEL)
+		physical += m_core->cpr[0][COP0_R4650_IBase];
+
+	fastram = fastram_address(physical);
+
+	return true;
+}
+
+bool r5900_device::fetch_translate(offs_t address, offs_t &physical, offs_t &fastram) const
+{
+	// the scratchpad bypasses the TLB
+	return (address < 0x70000000 || address >= 0x70004000) && mips3_device::fetch_translate(address, physical, fastram);
+}
+
+// remember the page being executed so the next fetches from it don't need to be checked and translated
+void mips3_device::fetch_page_load(offs_t physical, offs_t fastram)
+{
+	const offs_t offset = m_ppc & 0xfff;
+	const offs_t fastram_page = fastram - offset;
+
+	m_fetch_page = m_ppc - offset;
+	m_fetch_physical = physical - offset;
+	m_fetch_base = nullptr;
+
+	if (fastram >= offset && !(fastram_page & 3))
+	{
+		const uint8_t *const base = fastram_base<4, false>(fastram_page);
+		if (base && base == fastram_base<4, false>(fastram_page + 0xffc))
+			m_fetch_base = reinterpret_cast<const uint32_t *>(base + fastram_page);
+	}
+
+	// execute_simple needs a pointer to the instructions which also works for a page that is all in one piece of ROM
+	m_fetch_simple = true;
+	m_fetch_wait_pc = page_wait_loop(m_fetch_page);
+	if (!m_fetch_base)
+	{
+		const uint8_t *const first = (m_fetch_physical & 3) ? nullptr : reinterpret_cast<const uint8_t *>(m_prptr(m_fetch_physical));
+		m_fetch_simple = first && reinterpret_cast<const uint8_t *>(m_prptr(m_fetch_physical + 0xff8)) == first + 0xff8;
+	}
+}
+
+// if a page has several then execute_simple only stops for the first, and the others just run as normal code
+offs_t mips3_device::page_wait_loop(offs_t page) const
+{
+	for (const drc_wait_loop &loop : m_drc_wait_loops)
+	{
+		if ((loop.pc & ~offs_t(0xfff)) == page)
+			return loop.pc;
+	}
+
+	return NO_WAIT_LOOP;
+}
+
+// see if the guest is spinning in one of the loops registered with add_drc_wait_loop
+bool mips3_device::in_wait_loop(uint32_t op) const
+{
+	if (CAUSE & 0xff00)
+		return false;
+
+	for (const drc_wait_loop &loop : m_drc_wait_loops)
+	{
+		if (loop.pc == m_core->pc && loop.opcode == op)
+			return loop.waiting_check_cb();
+	}
+
+	return false;
+}
+
+
+/*
+    Runs instructions that only touch registers and fast RAM, keeping the PC and cycle count in registers.
+
+    Nothing in here can raise an exception or call out to a device.  Anything that might is left alone, with
+    the state written back as if execute_interpreter had just reached it, for execute_interpreter to handle.
+
+    HasWaitLoop is for pages with a wait loop in them, which also has to be left to execute_interpreter.
+
+    Returns true if the timeslice is over, or false if execute_interpreter has to run the next instruction.
+*/
+template <class Device, bool HasWaitLoop>
+bool mips3_device::execute_simple()
+{
+	constexpr bool HAS_TLB = !std::is_same_v<Device, r4650_device>;
+	// these can't change until we return
+	const uint32_t status = SR;
+	if (!HAS_TLB && (status & SR_KSU_USER) != SR_KSU_KERNEL)
+		return false;
+
+	const bool restricted = (status & SR_KSU_MASK) && !(status & (SR_EXL | SR_ERL));
+	const bool simple_data = !m_dcache_geometry;
+	const bool bigendian = m_bigendian;
+	const uint32_t byte_xor = m_byte_xor;
+	const uint32_t word_xor = m_word_xor;
+	const uint32_t dword_xor = m_dword_xor;
+	const vtlb_entry *const vtlb = vtlb_table();
+	uint64_t *const r = m_core->r;
+
+	// outside of fast RAM the pointer is looked up each time, since a device access may have switched banks
+	const uint32_t *fetch_base = m_fetch_base ? m_fetch_base : reinterpret_cast<const uint32_t *>(m_prptr(m_fetch_physical));
+	offs_t fetch_page = m_fetch_page;
+	const offs_t wait_pc = m_fetch_wait_pc;
+	if (UNEXPECTED(!fetch_base))
+		return false;
+
+	// the fast RAM region used last; the next access is usually in the same one
+	offs_t ram_start = 1, ram_end = 0;
+	uint8_t *ram_base = nullptr;
+	bool ram_readonly = false;
+
+	// pc is the next instruction and npc the one after, which is only different from pc + 4 in a delay slot
+	offs_t pc = m_core->pc;
+	offs_t npc = (m_nextpc != ~0) ? m_nextpc : (pc + 4);
+	offs_t ppc = m_ppc;
+	int icount = m_core->icount;
+	bool finished = false;
+
+	// a branch to the instruction after its delay slot looks the same as no branch
+	if (m_nextpc == pc + 4)
+		return false;
+
+	const auto find_ram =
+		[&] (offs_t physical, unsigned size) -> bool
+		{
+			if (EXPECTED(physical >= ram_start && physical + (size - 1) <= ram_end))
+				return true;
+
+			for (uint32_t ramnum = 0; ramnum < m_interp_fastram_select; ramnum++)
+			{
+				const auto &ram = m_fastram[ramnum];
+
+				if (physical >= ram.start && (physical | (size - 1)) <= ram.end)
+				{
+					ram_start = ram.start;
+					ram_end = ram.end;
+					ram_base = ram.offset_base8;
+					ram_readonly = ram.readonly;
+					return true;
+				}
+			}
+
+			return false;
+		};
+
+	// get the fast RAM address for an access, or return false if it isn't one that can be done here
+	const auto translate =
+		[&] (offs_t address, unsigned size, vtlb_entry allowed, offs_t &physical) -> bool
+		{
+			if ((address & (size - 1)) || (restricted && BIT(address, 31)))
+				return false;
+
+			if constexpr (HAS_TLB)
+			{
+				const vtlb_entry entry = vtlb[address >> MIPS3_MIN_PAGE_SHIFT];
+				if (!(entry & allowed))
+					return false;
+
+				physical = (entry & ~0xfff) | (address & 0xfff);
+			}
+			else
+			{
+				physical = r4650_device::fastram_address(address);
+			}
+
+			return find_ram(physical, size) && !(allowed == WRITE_ALLOWED && ram_readonly);
+		};
+
+	uint32_t op = 0;
+	offs_t next = 0;
+	offs_t following = 0;
+
+	// These return false without changing anything if execute_interpreter has to run the instruction
+
+	// the type sets the access size and whether the register is sign or zero extended
+	const auto load =
+		[&] (auto type) -> bool
+		{
+			using T = decltype(type);
+
+			offs_t physical;
+			if (!simple_data || !translate(SIMMVAL + uint32_t(r[RSREG]), sizeof(T), READ_ALLOWED, physical))
+				return false;
+
+			if constexpr (sizeof(T) == 8)
+			{
+				const uint64_t first = *reinterpret_cast<const uint32_t *>(ram_base + (physical ^ dword_xor));
+				const uint64_t second = *reinterpret_cast<const uint32_t *>(ram_base + ((physical + 4) ^ dword_xor));
+				r[RTREG] = bigendian ? ((first << 32) | second) : ((second << 32) | first);
+			}
+			else
+			{
+				const uint32_t address_xor = (sizeof(T) == 1) ? byte_xor : (sizeof(T) == 2) ? word_xor : dword_xor;
+				r[RTREG] = *reinterpret_cast<const T *>(ram_base + (physical ^ address_xor));
+			}
+
+			return true;
+		};
+
+	const auto store =
+		[&] (auto type) -> bool
+		{
+			using T = decltype(type);
+
+			offs_t physical;
+			if (!simple_data || !translate(SIMMVAL + uint32_t(r[RSREG]), sizeof(T), WRITE_ALLOWED, physical))
+				return false;
+
+			const uint64_t data = r[RTREG];
+			if constexpr (sizeof(T) == 8)
+			{
+				*reinterpret_cast<uint32_t *>(ram_base + (physical ^ dword_xor)) = uint32_t(bigendian ? (data >> 32) : data);
+				*reinterpret_cast<uint32_t *>(ram_base + ((physical + 4) ^ dword_xor)) = uint32_t(bigendian ? data : (data >> 32));
+			}
+			else
+			{
+				const uint32_t address_xor = (sizeof(T) == 1) ? byte_xor : (sizeof(T) == 2) ? word_xor : dword_xor;
+				*reinterpret_cast<T *>(ram_base + (physical ^ address_xor)) = T(data);
+			}
+
+			return true;
+		};
+
+	const auto jump =
+		[&] (offs_t target) -> bool
+		{
+			// a jump in a delay slot, or one that looks the same as no jump
+			if (npc != pc + 4 || target == pc + 8)
+			{
+				return false;
+			}
+			else
+			{
+				following = target;
+
+				return true;
+			}
+		};
+
+	const auto branch =
+		[&] (bool taken) -> bool
+		{
+			if (taken)
+				return jump(pc + 4 + (SIMMVAL << 2));
+			else
+				return npc == pc + 4;
+		};
+
+	const auto branch_likely =
+		[&] (bool taken) -> bool
+		{
+			if (taken)
+			{
+				return jump(pc + 4 + (SIMMVAL << 2));
+			}
+			else if (npc != pc + 4)
+			{
+				return false;
+			}
+			else
+			{
+				// skip the delay slot
+				next = pc + 8;
+				following = pc + 12;
+
+				return true;
+			}
+		};
+
+	while (true)
+	{
+		if (UNEXPECTED((pc & ~offs_t(0xffc)) != fetch_page))
+		{
+			// moved to another page
+			offs_t physical;
+			const offs_t page = pc & ~offs_t(0xfff);
+			if (HasWaitLoop || (pc & 3) || !translate(page, 4, READ_ALLOWED, physical) || physical + 0xfff > ram_end || page_wait_loop(page) != NO_WAIT_LOOP)
+				break;
+			fetch_page = page;
+			fetch_base = reinterpret_cast<const uint32_t *>(ram_base + physical);
+		}
+
+		if (HasWaitLoop && UNEXPECTED(pc == wait_pc))
+			break;
+
+		op = fetch_base[((pc & 0xffc) ^ dword_xor) >> 2];
+		next = npc;
+		following = npc + 4;
+		bool handled = true;
+
+		switch (op >> 26)
+		{
+			case 0x00:  /* SPECIAL */
+				switch (op & 63)
+				{
+					case 0x00:  /* SLL */       r[RDREG] = (int32_t)(uint32_t(r[RTREG]) << SHIFT);                  break;
+					case 0x02:  /* SRL */
+						handled = (RSREG == 0);
+						if (handled)
+							r[RDREG] = (int32_t)(uint32_t(r[RTREG]) >> SHIFT);
+						break;
+					case 0x03:  /* SRA */       r[RDREG] = (int32_t)r[RTREG] >> SHIFT;                              break;
+					case 0x04:  /* SLLV */      r[RDREG] = (int32_t)(uint32_t(r[RTREG]) << (r[RSREG] & 31));        break;
+					case 0x06:  /* SRLV */
+						handled = (SHIFT == 0);
+						if (handled)
+							r[RDREG] = (int32_t)(uint32_t(r[RTREG]) >> (r[RSREG] & 31));
+						break;
+					case 0x07:  /* SRAV */      r[RDREG] = (int32_t)r[RTREG] >> (r[RSREG] & 31);                    break;
+					case 0x08:  /* JR */        handled = jump(uint32_t(r[RSREG]));                                 break;
+					case 0x09:  /* JALR */
+						handled = jump(uint32_t(r[RSREG]));
+						if (handled)
+							r[RDREG] = (int32_t)(pc + 8);
+						break;
+					case 0x0a:  /* MOVZ */      if (r[RTREG] == 0) r[RDREG] = r[RSREG];                             break;
+					case 0x0b:  /* MOVN */      if (r[RTREG] != 0) r[RDREG] = r[RSREG];                             break;
+					case 0x0f:  /* SYNC */                                                                          break;
+					case 0x10:  /* MFHI */      r[RDREG] = r[REG_HI];                                               break;
+					case 0x11:  /* MTHI */      r[REG_HI] = r[RSREG];                                               break;
+					case 0x12:  /* MFLO */      r[RDREG] = r[REG_LO];                                               break;
+					case 0x13:  /* MTLO */      r[REG_LO] = r[RSREG];                                               break;
+					case 0x18:  /* MULT */
+					case 0x19:  /* MULTU */
+					{
+						if (op & 0x7c0)
+						{
+							handled = false;
+							break;
+						}
+						const uint64_t product = BIT(op, 0) ? mulu_32x32(r[RSREG], r[RTREG]) : uint64_t(mul_32x32(r[RSREG], r[RTREG]));
+						r[REG_LO] = (int32_t)product;
+						r[REG_HI] = (int32_t)(product >> 32);
+						icount -= 3;
+						break;
+					}
+					case 0x21:  /* ADDU */      r[RDREG] = (int32_t)(uint32_t(r[RSREG]) + uint32_t(r[RTREG]));      break;
+					case 0x23:  /* SUBU */      r[RDREG] = (int32_t)(uint32_t(r[RSREG]) - uint32_t(r[RTREG]));      break;
+					case 0x24:  /* AND */       r[RDREG] = r[RSREG] & r[RTREG];                                     break;
+					case 0x25:  /* OR */        r[RDREG] = r[RSREG] | r[RTREG];                                     break;
+					case 0x26:  /* XOR */       r[RDREG] = r[RSREG] ^ r[RTREG];                                     break;
+					case 0x27:  /* NOR */       r[RDREG] = ~(r[RSREG] | r[RTREG]);                                  break;
+					case 0x2a:  /* SLT */       r[RDREG] = (int64_t)r[RSREG] < (int64_t)r[RTREG];                   break;
+					case 0x2b:  /* SLTU */      r[RDREG] = r[RSREG] < r[RTREG];                                     break;
+					case 0x2d:  /* DADDU */     r[RDREG] = r[RSREG] + r[RTREG];                                     break;
+					case 0x2f:  /* DSUBU */     r[RDREG] = r[RSREG] - r[RTREG];                                     break;
+					case 0x38:  /* DSLL */      r[RDREG] = r[RTREG] << SHIFT;                                       break;
+					case 0x3a:  /* DSRL */
+						handled = (RSREG == 0);
+						if (handled)
+							r[RDREG] = r[RTREG] >> SHIFT;
+						break;
+					case 0x3b:  /* DSRA */      r[RDREG] = (int64_t)r[RTREG] >> SHIFT;                              break;
+					case 0x3c:  /* DSLL32 */    r[RDREG] = r[RTREG] << (SHIFT + 32);                                break;
+					case 0x3e:  /* DSRL32 */
+						handled = (RSREG == 0);
+						if (handled)
+							r[RDREG] = r[RTREG] >> (SHIFT + 32);
+						break;
+					case 0x3f:  /* DSRA32 */    r[RDREG] = (int64_t)r[RTREG] >> (SHIFT + 32);                       break;
+					default:
+						handled = false;
+						break;
+				}
+				break;
+
+			case 0x01:  /* REGIMM */
+				switch (RTREG)
+				{
+					case 0x00:  /* BLTZ */      handled = branch((int64_t)r[RSREG] < 0);                            break;
+					case 0x01:  /* BGEZ */      handled = branch((int64_t)r[RSREG] >= 0);                           break;
+					case 0x02:  /* BLTZL */     handled = branch_likely((int64_t)r[RSREG] < 0);                     break;
+					case 0x03:  /* BGEZL */     handled = branch_likely((int64_t)r[RSREG] >= 0);                    break;
+					default:
+						handled = false;
+						break;
+				}
+				break;
+
+			case 0x02:  /* J */         handled = jump(((pc + 4) & 0xf0000000) | (LIMMVAL << 2));                   break;
+			case 0x03:  /* JAL */
+				handled = jump(((pc + 4) & 0xf0000000) | (LIMMVAL << 2));
+				if (handled)
+					r[31] = (int32_t)(pc + 8);
+				break;
+			case 0x04:  /* BEQ */       handled = branch(r[RSREG] == r[RTREG]);                                     break;
+			case 0x05:  /* BNE */       handled = branch(r[RSREG] != r[RTREG]);                                     break;
+			case 0x06:  /* BLEZ */      handled = branch((int64_t)r[RSREG] <= 0);                                   break;
+			case 0x07:  /* BGTZ */      handled = branch((int64_t)r[RSREG] > 0);                                    break;
+			case 0x09:  /* ADDIU */     r[RTREG] = (int32_t)(uint32_t(r[RSREG]) + SIMMVAL);                         break;
+			case 0x0a:  /* SLTI */      r[RTREG] = (int64_t)r[RSREG] < (int64_t)SIMMVAL;                            break;
+			case 0x0b:  /* SLTIU */     r[RTREG] = r[RSREG] < (uint64_t)SIMMVAL;                                    break;
+			case 0x0c:  /* ANDI */      r[RTREG] = r[RSREG] & UIMMVAL;                                              break;
+			case 0x0d:  /* ORI */       r[RTREG] = r[RSREG] | UIMMVAL;                                              break;
+			case 0x0e:  /* XORI */      r[RTREG] = r[RSREG] ^ UIMMVAL;                                              break;
+			case 0x0f:  /* LUI */       r[RTREG] = (int32_t)(uint32_t(UIMMVAL) << 16);                              break;
+			case 0x14:  /* BEQL */      handled = branch_likely(r[RSREG] == r[RTREG]);                              break;
+			case 0x15:  /* BNEL */      handled = branch_likely(r[RSREG] != r[RTREG]);                              break;
+			case 0x16:  /* BLEZL */     handled = branch_likely((int64_t)r[RSREG] <= 0);                            break;
+			case 0x17:  /* BGTZL */     handled = branch_likely((int64_t)r[RSREG] > 0);                             break;
+			case 0x19:  /* DADDIU */    r[RTREG] = r[RSREG] + (uint64_t)SIMMVAL;                                    break;
+
+			case 0x20:  /* LB */        handled = load(int8_t());                                                   break;
+			case 0x21:  /* LH */        handled = load(int16_t());                                                  break;
+			case 0x23:  /* LW */        handled = load(int32_t());                                                  break;
+			case 0x24:  /* LBU */       handled = load(uint8_t());                                                  break;
+			case 0x25:  /* LHU */       handled = load(uint16_t());                                                 break;
+			case 0x27:  /* LWU */       handled = load(uint32_t());                                                 break;
+			case 0x28:  /* SB */        handled = store(uint8_t());                                                 break;
+			case 0x29:  /* SH */        handled = store(uint16_t());                                                break;
+			case 0x2b:  /* SW */        handled = store(uint32_t());                                                break;
+			case 0x37:  /* LD */        handled = load(uint64_t());                                                 break;
+			case 0x3f:  /* SD */        handled = store(uint64_t());                                                break;
+			default:
+				handled = false;
+				break;
+		}
+
+		// leave it for execute_interpreter
+		if (!handled)
+			break;
+
+		r[0] = 0;
+		ppc = pc;
+		pc = next;
+		npc = following;
+		if (UNEXPECTED(--icount <= 0) && npc == pc + 4)
+		{
+			finished = true;
+			break;
+		}
+	}
+
+	m_core->pc = pc;
+	m_nextpc = (npc != pc + 4) ? npc : ~0;
+	m_ppc = ppc;
+	m_core->icount = icount;
+	if (fetch_page != m_fetch_page)
+	{
+		// only fast RAM pages are entered without going through execute_interpreter
+		m_fetch_page = fetch_page;
+		m_fetch_base = fetch_base;
+	}
+
+	return finished;
+}
+
+
+template <class Device>
+void mips3_device::execute_interpreter()
+{
+	// calls with Device:: are bound at compile time
+	Device &cpu = static_cast<Device &>(*this);
+
+	const bool debugging = debugger_enabled();
+	const bool check_wait_loops = !debugging && !m_drc_wait_loops.empty();
+	m_interp_fastram_select = debugging ? 0 : m_fastram_select;
+	fetch_page_invalidate();
+	m_delayslot = false;
+
 	/* count cycles and interrupt cycles */
 	m_core->icount -= m_interrupt_cycles;
 	m_interrupt_cycles = 0;
@@ -5869,27 +6418,55 @@ void mips3_device::execute_run()
 		uint64_t temp64 = 0;
 		uint32_t temp;
 
+		// get through as much as possible without the overhead of handling exceptions and device accesses
+		if constexpr (!std::is_same_v<Device, r5900_device>)
+		{
+			if (m_fetch_simple && m_fetch_page != FETCH_PAGE_NONE && ((m_fetch_wait_pc == NO_WAIT_LOOP) ? execute_simple<Device, false>() : execute_simple<Device, true>()))
+				break;
+		}
+
 		/* debugging */
 		m_ppc = m_core->pc;
-		debugger_instruction_hook(m_core->pc);
+		if (debugging)
+			debugger_instruction_hook(m_core->pc);
 
-		/* instruction fetch */
-		if(!RWORD(m_core->pc, &op, true))
+		/* instruction fetch; a misaligned PC never matches the page */
+		if (EXPECTED((m_core->pc & ~offs_t(0xffc)) == m_fetch_page))
 		{
-			continue;
+			if (EXPECTED(m_fetch_base != nullptr))
+			{
+				op = m_fetch_base[((m_core->pc & 0xffc) ^ m_dword_xor) >> 2];
+			}
+			else
+			{
+				op = m_pr32(m_fetch_physical + (m_core->pc & 0xffc));
+				if (take_bus_error(true))
+					continue;
+			}
+		}
+		else
+		{
+			if (!cpu.Device::RWORD(m_core->pc, &op, true))
+				continue;
+
+			offs_t physical, fastram;
+			if (!debugging && cpu.Device::fetch_translate(m_core->pc, physical, fastram))
+				fetch_page_load(physical, fastram);
+		}
+
+		// nothing to do until the next event, so give up the rest of the timeslice
+		if (check_wait_loops && m_fetch_wait_pc != NO_WAIT_LOOP && m_nextpc == ~0 && in_wait_loop(op))
+		{
+			m_core->icount = 0;
+			break;
 		}
 
 		// a coprocessor interlock retries the same instruction
-		if (instruction_stall(op))
+		if (cpu.Device::instruction_stall(op))
 		{
 			if (--m_core->icount <= 0)
 				return;
 			continue;
-		}
-
-		if (m_flavor == MIPS3_TYPE_RM5230 && (m_core->pc & 3) != 0)
-		{
-			generate_tlb_exception(EXCEPTION_ADDRLOAD, m_core->pc);
 		}
 
 		/* adjust for next PC */
@@ -5902,7 +6479,6 @@ void mips3_device::execute_run()
 		}
 		else
 		{
-			m_delayslot = false;
 			m_core->pc += 4;
 		}
 		/* parse the instruction */
@@ -5975,24 +6551,24 @@ void mips3_device::execute_run()
 			case 0x1c:  /* IDT-specific opcodes: mad/madu/mul on R4640/4650, msub on RC32364 */
 				handle_idt(op);
 				break;
-			case 0x20:  /* LB */        if (RBYTE(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (int8_t)temp;       break;
-			case 0x21:  /* LH */        if (RHALF(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (int16_t)temp;      break;
+			case 0x20:  /* LB */        if (cpu.Device::RBYTE(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (int8_t)temp;       break;
+			case 0x21:  /* LH */        if (cpu.Device::RHALF(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (int16_t)temp;      break;
 			case 0x22:  /* LWL */       (this->*m_lwl)(op);                                                       break;
-			case 0x23:  /* LW */        if (RWORD(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (int32_t)temp;      break;
-			case 0x24:  /* LBU */       if (RBYTE(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (uint8_t)temp;      break;
-			case 0x25:  /* LHU */       if (RHALF(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (uint16_t)temp;     break;
+			case 0x23:  /* LW */        if (cpu.Device::RWORD(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (int32_t)temp;      break;
+			case 0x24:  /* LBU */       if (cpu.Device::RBYTE(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (uint8_t)temp;      break;
+			case 0x25:  /* LHU */       if (cpu.Device::RHALF(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (uint16_t)temp;     break;
 			case 0x26:  /* LWR */       (this->*m_lwr)(op);                                                       break;
-			case 0x27:  /* LWU */       if (RWORD(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (uint32_t)temp;     break;
-			case 0x28:  /* SB */        WBYTE(SIMMVAL+RSVAL32, RTVAL32);                                          break;
-			case 0x29:  /* SH */        WHALF(SIMMVAL+RSVAL32, RTVAL32);                                          break;
+			case 0x27:  /* LWU */       if (cpu.Device::RWORD(SIMMVAL+RSVAL32, &temp) && RTREG) RTVAL64 = (uint32_t)temp;     break;
+			case 0x28:  /* SB */        cpu.Device::WBYTE(SIMMVAL+RSVAL32, RTVAL32);                                          break;
+			case 0x29:  /* SH */        cpu.Device::WHALF(SIMMVAL+RSVAL32, RTVAL32);                                          break;
 			case 0x2a:  /* SWL */       (this->*m_swl)(op);                                                       break;
-			case 0x2b:  /* SW */        WWORD(SIMMVAL+RSVAL32, RTVAL32);                                          break;
+			case 0x2b:  /* SW */        cpu.Device::WWORD(SIMMVAL+RSVAL32, RTVAL32);                                          break;
 			case 0x2c:  /* SDL */       (this->*m_sdl)(op);                                                       break;
 			case 0x2d:  /* SDR */       (this->*m_sdr)(op);                                                       break;
 			case 0x2e:  /* SWR */       (this->*m_swr)(op);                                                       break;
 			case 0x2f:  /* CACHE */     handle_cache(op);                                                         break;
 			case 0x30:  /* LL */
-				if (RWORD(SIMMVAL + RSVAL32, &temp))
+				if (cpu.Device::RWORD(SIMMVAL + RSVAL32, &temp))
 				{
 					set_link(SIMMVAL + RSVAL32);
 					if (RTREG)
@@ -6008,13 +6584,13 @@ void mips3_device::execute_run()
 					generate_exception(EXCEPTION_BADCOP, 1);
 					break;
 				}
-				if (RWORD(SIMMVAL+RSVAL32, &temp))
+				if (cpu.Device::RWORD(SIMMVAL+RSVAL32, &temp))
 					set_cop1_reg32(RTREG, temp);
 				break;
-			case 0x32:  /* LWC2 */      if (RWORD(SIMMVAL+RSVAL32, &temp)) set_cop2_reg(RTREG, temp);           break;
+			case 0x32:  /* LWC2 */      if (cpu.Device::RWORD(SIMMVAL+RSVAL32, &temp)) set_cop2_reg(RTREG, temp);           break;
 			case 0x33:  /* PREF */      /* effective no-op */                                                   break;
 			case 0x34:  /* LLD */
-				if (RDOUBLE(SIMMVAL + RSVAL32, &temp64))
+				if (cpu.Device::RDOUBLE(SIMMVAL + RSVAL32, &temp64))
 				{
 					set_link(SIMMVAL + RSVAL32);
 					if (RTREG)
@@ -6030,16 +6606,16 @@ void mips3_device::execute_run()
 					generate_exception(EXCEPTION_BADCOP, 1);
 					break;
 				}
-				if (RDOUBLE(SIMMVAL+RSVAL32, &temp64))
+				if (cpu.Device::RDOUBLE(SIMMVAL+RSVAL32, &temp64))
 					set_cop1_reg64(RTREG, temp64);
 				break;
 			case 0x36:  handle_ldc2(op); break;
-			case 0x37:  /* LD */        if (RDOUBLE(SIMMVAL+RSVAL32, &temp64) && RTREG) RTVAL64 = temp64;       break;
+			case 0x37:  /* LD */        if (cpu.Device::RDOUBLE(SIMMVAL+RSVAL32, &temp64) && RTREG) RTVAL64 = temp64;       break;
 			case 0x38:  /* SC */
 				// no load; a successful SC releases the link
 				if (m_core->llbit && m_core->lladdr == uint32_t(SIMMVAL + RSVAL32))
 				{
-					const bool stored = WWORD(SIMMVAL + RSVAL32, RTVAL32);
+					const bool stored = cpu.Device::WWORD(SIMMVAL + RSVAL32, RTVAL32);
 					m_core->llbit = 0;
 					if (stored && RTREG)
 						RTVAL64 = 1;
@@ -6054,15 +6630,15 @@ void mips3_device::execute_run()
 					generate_exception(EXCEPTION_BADCOP, 1);
 					break;
 				}
-				WWORD(SIMMVAL+RSVAL32, get_cop1_reg32(RTREG));
+				cpu.Device::WWORD(SIMMVAL+RSVAL32, get_cop1_reg32(RTREG));
 				break;
-			case 0x3a:  /* SWC2 */      WWORD(SIMMVAL+RSVAL32, get_cop2_reg(RTREG));                            break;
+			case 0x3a:  /* SWC2 */      cpu.Device::WWORD(SIMMVAL+RSVAL32, get_cop2_reg(RTREG));                            break;
 			case 0x3b:  /* SWC3 */      invalid_instruction(op);                                                break;
 			case 0x3c:  /* SCD */
 				// as SC
 				if (m_core->llbit && m_core->lladdr == uint32_t(SIMMVAL + RSVAL32))
 				{
-					const bool stored = WDOUBLE(SIMMVAL + RSVAL32, RTVAL64);
+					const bool stored = cpu.Device::WDOUBLE(SIMMVAL + RSVAL32, RTVAL64);
 					m_core->llbit = 0;
 					if (stored && RTREG)
 						RTVAL64 = 1;
@@ -6077,10 +6653,10 @@ void mips3_device::execute_run()
 					generate_exception(EXCEPTION_BADCOP, 1);
 					break;
 				}
-				WDOUBLE(SIMMVAL+RSVAL32, get_cop1_reg64(RTREG));
+				cpu.Device::WDOUBLE(SIMMVAL+RSVAL32, get_cop1_reg64(RTREG));
 				break;
 			case 0x3e:  handle_sdc2(op); break;
-			case 0x3f:  /* SD */        WDOUBLE(SIMMVAL+RSVAL32, RTVAL64);                                      break;
+			case 0x3f:  /* SD */        cpu.Device::WDOUBLE(SIMMVAL+RSVAL32, RTVAL64);                                      break;
 			default:
 				handle_extra_base(op);
 				break;

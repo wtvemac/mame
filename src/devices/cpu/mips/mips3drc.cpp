@@ -186,6 +186,8 @@ void mips3_device::clear_fastram(uint32_t select_start)
 		fatalerror("Invariant fastram accessor cannot be modified after start\n");
 
 	m_fastram_select=select_start;
+	m_interp_fastram_select = std::min(m_interp_fastram_select, m_fastram_select);
+	fetch_page_invalidate();
 	// Set cache to dirty so that re-mapping occurs, if m_core=nullptr then this is before the cache is even created.
 	if (m_core != nullptr)
 		m_core->drc_cache_dirty = true;
@@ -237,7 +239,7 @@ void mips3_device::mips3drc_add_hotspot(offs_t pc, uint32_t opcode, uint32_t cyc
 
 
 /*-------------------------------------------------
-    add_drc_wait_loop - add a wait loop the DRC can
+    add_drc_wait_loop - add a wait loop the CPU can
     leave until the next event while the guest OS
     is waiting (for UltimateTV's WinCE specifically)
 -------------------------------------------------*/

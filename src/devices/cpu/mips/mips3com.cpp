@@ -364,6 +364,8 @@ void mips3_device::tlb_map_entry(int tlbindex)
 	uint32_t count, vpn;
 	int which;
 
+	fetch_page_invalidate();
+
 	/* the ASID doesn't match the current ASID, and if the page isn't global, unmap it from the TLB */
 	if (!entry.matches_asid(current_asid) && !entry.is_global())
 	{

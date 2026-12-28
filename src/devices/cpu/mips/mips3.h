@@ -345,6 +345,8 @@ public:
 	// These allows 64-bit reads and writes to correct itself if the endian changes via set_endianness (WebTV's UltimateTV drivers does this)
 	bool qword_halves_swapped() const { return m_data_bits == 32 && m_bigendian != (m_program->starting_endianness() == ENDIANNESS_BIG); }
 	uint64_t order_qword(uint64_t data) const { return qword_halves_swapped() ? ((data << 32) | (data >> 32)) : data; }
+	// Same correction for 8-bit and 16-bit accesses, the address space keeps using the byte lanes of the endianness it started with
+	offs_t order_address(offs_t address, unsigned size) const { return qword_halves_swapped() ? (address ^ (4 - size)) : address; }
 
 protected:
 	// device_t implementation
@@ -387,6 +389,22 @@ protected:
 	virtual void WDOUBLE_MASKED(offs_t address, uint64_t data, uint64_t mem_mask);
 
 	virtual void set_cop0_reg(int idx, uint64_t val);
+
+	// interpreter core, each device with its own memory accessors runs its own copy so they are called directly
+	virtual void run_interpreter();
+	template <class Device> void execute_interpreter();
+	template <class Device, bool HasWaitLoop> bool execute_simple();
+	bool fetch_translate(offs_t address, offs_t &physical, offs_t &fastram) const;
+	void fetch_page_load(offs_t physical, offs_t fastram);
+	bool in_wait_loop(uint32_t op) const;
+	offs_t page_wait_loop(offs_t page) const;
+	void fetch_page_invalidate() { m_fetch_page = FETCH_PAGE_NONE; }
+
+	// fast RAM accessors for the interpreter, returning false if the address isn't in fast RAM
+	template <unsigned Size, bool Write> uint8_t *fastram_base(offs_t physical) const;
+	template <typename T> bool fastram_read(offs_t physical, T &data) const;
+	template <typename T> bool fastram_write(offs_t physical, T data);
+	template <typename T> bool fastram_write(offs_t physical, T data, T mem_mask);
 
 	struct internal_mips3_state {
 		/* core registers */
@@ -536,6 +554,16 @@ protected:
 		uint16_t *  offset_base16;              /* base in memory where the RAM lives, 16-bit pointer, with the start offset pre-applied  */
 		uint32_t *  offset_base32;              /* base in memory where the RAM lives, 32-bit pointer, with the start offset pre-applied  */
 	}               m_fastram[MIPS3_MAX_FASTRAM];
+
+	/* interpreter core state */
+	static constexpr offs_t FETCH_PAGE_NONE = ~offs_t(0);
+	static constexpr offs_t NO_WAIT_LOOP = ~offs_t(0);
+	uint32_t        m_interp_fastram_select;    /* regions the interpreter may access directly, 0 when debugging so watchpoints see everything */
+	offs_t          m_fetch_page;               /* virtual address of the page instructions are being read from, FETCH_PAGE_NONE if not loaded */
+	const uint32_t *m_fetch_base;               /* where that page lives in fast RAM, nullptr if it isn't all in there */
+	offs_t          m_fetch_physical;           /* physical address of that page */
+	bool            m_fetch_simple;             /* true if execute_simple can run code from that page */
+	offs_t          m_fetch_wait_pc;            /* first wait loop in that page, NO_WAIT_LOOP if there are none */
 
 	uint32_t        m_debugger_temp;
 
@@ -877,6 +905,8 @@ public:
 };
 
 class r4650_device : public mips3_device {
+	friend class mips3_device;
+
 public:
 	// construction/destruction
 	r4650_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, endianness_t endianness, mips3_flavor flavor = MIPS3_TYPE_R4650, uint32_t data_bits = 32)  // Should be 64 bits
@@ -903,6 +933,13 @@ protected:
 	virtual void WDOUBLE_MASKED(offs_t address, uint64_t data, uint64_t mem_mask) override;
 
 	virtual void set_cop0_reg(int idx, uint64_t val) override;
+
+	virtual void run_interpreter() override;
+	bool fetch_translate(offs_t address, offs_t &physical, offs_t &fastram) const;
+
+private:
+	bool data_address(offs_t &address, uint32_t size, bool iswrite);
+	static constexpr offs_t fastram_address(offs_t address) { return address & 0x1fffffff; }
 };
 
 class r4640be_device : public r4650_device {
@@ -1035,6 +1072,8 @@ public:
 };
 
 class r5900_device : public mips3_device {
+	friend class mips3_device;
+
 protected:
 	// construction/destruction
 	r5900_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, endianness_t endianness)
@@ -1090,6 +1129,9 @@ protected:
 
 	void check_irqs() override;
 	bool instruction_stall(uint32_t op) override;
+
+	void run_interpreter() override;
+	bool fetch_translate(offs_t address, offs_t &physical, offs_t &fastram) const;
 
 	required_device<sonyvu0_device> m_vu0;
 	uint64_t m_vu_transfer_ready = 0;
