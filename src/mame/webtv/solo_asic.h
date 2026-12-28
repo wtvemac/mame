@@ -140,6 +140,14 @@ constexpr uint32_t SYSCONFIG_LC3_CPU5231_BASE = // 0x030d8033 + a SOLO2 or UTVDE
 	| SYSCONFIG_CPUENHANCED
 	| SYSCONFIG_UNKNOWN1
 	| SYSCONFIG_ROM16;
+// The CPU clock is the bus clock multiplied by 2x or 3x for SOLO1, and 2x, 2.5x, 3x or 3.5x on SOLO2.
+constexpr XTAL sysconfig_busspeed(XTAL cpu_speed, uint32_t sys_config)
+{
+	// Counted in halves so SOLO2's 2.5x and 3.5x stay whole numbers (2x=4 halves, 2.5x=5 halves, 3x=6 halves, 3.5x=7 halves)
+	const uint32_t half_mults = ((sys_config & SYSCONFIG_CPUMULT2X) ? 4 : 6) + ((sys_config & SYSCONFIG_CPUHALFMULT) ? 1 : 0);
+
+	return (cpu_speed * 2) / half_mults;
+}
 
 constexpr uint32_t CHPCNTL_WDENAB_MASK     = 0x03 << 30;
 constexpr uint32_t CHPCNTL_WDENAB_SEQ0     = 0x00 << 30;

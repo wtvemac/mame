@@ -852,7 +852,8 @@ void solo_asic_device::reg_0028_w(uint32_t data)
 
 uint32_t solo_asic_device::reg_0048_r()
 {
-	return m_hostcpu->total_cycles() >> 1;
+	// This increments every bus clock cycle.
+	return uint64_t(m_hostcpu->total_cycles() * (double(clock()) / m_hostcpu->clock()));
 }
 
 void solo_asic_device::reg_0048_w(uint32_t data)

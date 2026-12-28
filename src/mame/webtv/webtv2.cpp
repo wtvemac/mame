@@ -37,6 +37,7 @@
 #include "screen.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <string_view>
 
@@ -61,7 +62,10 @@ public:
 	static constexpr XTAL CPU_112MHZ = XTAL(56'448'000) * 2;
 	static constexpr XTAL CPU_167MHZ = XTAL(41'539'000) * 4;
 	static constexpr XTAL CPU_150MHZ = XTAL(75'000'000) * 2;
-	static constexpr XTAL CPU_250MHZ = XTAL(75'000'000) * 4; // 300MHz for testing
+	// *6 allows SOLO2 integer bus multipliers to divide this number cleanly since the 250MHz chip is used in SOLO2 boxes with X.5 multipliers
+	// XTAL(41'539'000) * 6 is slightly slower than 250MHz but is pretty close
+	// The exact math is in sysconfig_busspeed
+	static constexpr XTAL CPU_250MHZ = XTAL(41'539'000) * 6;
 
 	enum mem_size_t : uint32_t
 	{
@@ -78,24 +82,23 @@ public:
 	static constexpr uint32_t MAX_RAM_SIZE = mem_size_t::MEM_64MB;
 	static constexpr uint32_t MAX_ROM_SIZE = mem_size_t::MEM_8MB;
 
-	enum device_t : uint32_t
+	enum device_config_t : uint32_t
 	{
 		NONE              = 0x00000000,
 		FUJITSU_1MB_FLASH = 0x00000001,
 		AMD_2MB_FLASH     = 0x00000002,
 		AMD_4MB_FLASH     = 0x00000004,
 		MX_4MB_FLASH      = 0x00000008,
-		FLASH             = 0x00000010,
-		ROM               = 0x00000020,
+		FLASHROM          = FUJITSU_1MB_FLASH | AMD_2MB_FLASH | AMD_4MB_FLASH | MX_4MB_FLASH, // any of the flash chips above
+		MASKROM           = 0x00000020,
 		DISK              = 0x00000040,
 		FLASHDISK         = 0x00000080,
-		HAN               = 0x00000100,
 		HWMODEM           = 0x00000200,
 		SWMODEM           = 0x00000400,
 		WEBTV_PORT        = 0x00000800,
 		ESTAR_SAT_TUNER   = 0x00001000,
-		DTV01_SAT_TUNER   = 0x00002000, // L64734 tuner. L64734 was used in retail boxes but had dendrite corrosion that fubared the chip over time.
-		DTV02_SAT_TUNER   = 0x00004000, // CX24110 tuner used in later boxes. Found in a prototype box used during development.
+		L64734_SAT_TUNER  = 0x00002000, // L64734 tuner. L64734 was used in retail boxes but had dendrite corrosion that fubared the chip over time.
+		CX24110_SAT_TUNER = 0x00004000, // CX24110 tuner used in later boxes. Found in a prototype box used during development.
 		NTSCM_CBL_TUNER   = 0x00008000,
 		NTSCJ_CBL_TUNER   = 0x00010000,
 		BT827_MEDIA_IN    = 0x00020000,
@@ -149,7 +152,6 @@ public:
 	void base_init();
 
 	void webtv2_lc2(machine_config& config);
-	void webtv2_dev(machine_config& config);
 	void webtv2_jpp(machine_config& config);
 	void webtv2_jpc(machine_config& config);
 	void webtv2_derby(machine_config& config);
@@ -163,6 +165,7 @@ public:
 
 protected:
 
+	virtual void device_validity_check(validity_checker &valid) const override;
 	virtual void device_resolve_objects() override;
 	virtual void machine_start() override;
 	virtual void machine_reset() override;
@@ -210,16 +213,18 @@ private:
 
 	optional_device<wtvpointer_device> m_pointer;
 
-	webtv2_state::mem_size_t m_ram_size = webtv2_state::MEM_8MB;
-	webtv2_state::mem_size_t m_rom_size = webtv2_state::MEM_2MB;
-	webtv2_state::mem_size_t m_flash_size = webtv2_state::MEM_0MB;
+	mem_size_t m_ram_size = MEM_8MB;
+	mem_size_t m_rom_size = MEM_2MB;
+	mem_size_t m_flash_size = MEM_0MB;
+	cpu_type_t m_cpu_type = MIPS_R4640_BE;
 	uint32_t m_chip_id = 0x00000000;
-	uint32_t m_device_config = webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN | webtv2_state::WEBTV_PORT;
+	uint32_t m_sys_config = 0x00000000;
+	uint32_t m_device_config = DISK | HWMODEM | NTSCM_CBL_TUNER | BT827_MEDIA_IN | WEBTV_PORT;
 
  	uint32_t m_reset_count;
 
 	// These help us find the WinCE ROM TOC, allows me to lookup DLLs and EXEs I need to scan for.
-
+	// We're doing a lookup to speed up MAME during idle WinCE loops (MIPS doesn't have a halt instruction like x86 to know when we're idle)
 	static constexpr uint32_t UTV_ROM_SIGNATURE        = 0x43454345; // ECEC
 	static constexpr uint32_t UTV_ROMHDR_TOC_OFFSET    = 0x54;
 	static constexpr uint32_t UTV_TOC_ENTRY_SIZE_BYTES = 0x20;
@@ -274,36 +279,42 @@ private:
 
 	offs_t m_utv_sched_pc = 0x00000000;
 	offs_t m_utv_oemidle_pc = 0x00000000;
-
 	offs_t m_utv_ata_loop_pc = 0x00000000;
 
-	void build_webtv_device(machine_config &config, webtv2_state::cpu_type_t cpu, XTAL cpu_clock, webtv2_state::mem_size_t ram_size, webtv2_state::mem_size_t rom_size, uint32_t chip_id, uint32_t sys_config, uint32_t device_config, XTAL aud_clock = AUD_44kHZ);
+	bool has(uint32_t device_flags) const { return (m_device_config & device_flags) != 0; }
+	bool has_han() const { return (m_sys_config & SYSCONFIG_BRDTYPE_MASK) == SYSCONFIG_BRDTYPE_WEBSTAR; } // Echostar/wtv2esr box
 
-	void base_addrmap(address_map &map);
-	
 	void reset_hack(int state);
 
-	void wtvport_timeout(offs_t offset, uint32_t data);
-	
-	uint8_t iic_sda_r();
-	void iic_sda_w(uint8_t sda);
+	void build_webtv_device(machine_config &config, cpu_type_t cpu, XTAL cpu_clock, mem_size_t ram_size, mem_size_t rom_size, uint32_t chip_id, uint32_t sys_config, uint32_t device_config, XTAL aud_clock = AUD_44kHZ);
+	void base_addrmap(address_map &map);
 
-	void wld_addrmap(address_map &map);
-
+	void build_rio_bus(machine_config &config);
+	template <typename T> void add_flashrom_array(machine_config &config, const T &type, mem_size_t size);
+	void build_flashrom_array(machine_config &config);
+	uint32_t bank0_flash_r(offs_t offset);
+	void bank0_flash_w(offs_t offset, uint32_t data);
+	uint32_t bank1_flash_r(offs_t offset);
+	void bank1_flash_w(offs_t offset, uint32_t data);
 	void install_flashdisk();
 	uint32_t naked_nand_r(offs_t offset);
 	void naked_nand_w(offs_t offset, uint32_t data);
 
-	void bank0_flash_w(offs_t offset, uint32_t data);
-	uint32_t bank0_flash_r(offs_t offset);
-	void bank1_flash_w(offs_t offset, uint32_t data);
-	uint32_t bank1_flash_r(offs_t offset);
+	void build_expansion_bus(machine_config &config);
+	void wtvport_timeout(offs_t offset, uint32_t data);
+
+	void build_iic_bus(machine_config &config);
+	uint8_t iic_sda_r();
+	void iic_sda_w(uint8_t sda);
+
+	void build_pci_bus(machine_config &config);
+
+	void setup_fartapi(machine_config &config);
 
 	uint32_t utv_read_uint32(offs_t addr) const;
 	uint8_t utv_read_uint8(offs_t addr) const;
 	void utv_wait_reset();
 	bool utv_find_wait_loops();
-
 	bool utv_sched_idle_check();
 	bool utv_ata_bsy_wait_check();
 
@@ -312,32 +323,160 @@ private:
 
 };
 
-void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_type_t cpu, XTAL cpu_clock, webtv2_state::mem_size_t ram_size, webtv2_state::mem_size_t rom_size, uint32_t chip_id, uint32_t sys_config, uint32_t device_config, XTAL aud_clock)
+// This checks if the device_config, cpu etc... matches what is set in chip_id and sys_config
+void webtv2_state::device_validity_check(validity_checker &valid) const
+{
+	driver_device::device_validity_check(valid);
+
+	const bool cpu_is_r4640 = (m_cpu_type == MIPS_R4640_BE || m_cpu_type == MIPS_R4640_LE);
+	const bool cpu_is_be = (m_cpu_type == MIPS_R4640_BE || m_cpu_type == MIPS_RM5230_BE || m_cpu_type == MIPS_RM5231_BE);
+
+	const uint32_t asic = m_chip_id & CHIPID_ASIC_MASK;
+	const bool has_solo2 = (asic == CHIPID_ASIC_SOLO2 || asic == CHIPID_ASIC_UTVDEV);
+
+	if (cpu_is_r4640 != ((m_sys_config & SYSCONFIG_CPU4640) != 0))
+		osd_printf_error("CPU type doesn't match SYSCONFIG_CPU4640 setting\n");
+
+	if (cpu_is_be != ((m_sys_config & SYSCONFIG_BIG_ENDIAN) != 0))
+		osd_printf_error("CPU endianness doesn't match SYSCONFIG_BIG_ENDIAN\n");
+
+	if (std::popcount(m_device_config & FLASHROM) > 1)
+		osd_printf_error("More than one FLASHROM chip type is set\n");
+
+	if (!has(MASKROM | FLASHROM))
+		osd_printf_error("Needs MASKROM or a FLASHROM chip to boot from\n");
+
+	if (m_sys_config & SYSCONFIG_FLASH)
+	{
+		if (has(DISK))
+			osd_printf_error("DISK is set but m_sys_config says there's no hard disk\n");
+
+		if (!has(FLASHDISK | FLASHROM))
+			osd_printf_error("SYSCONFIG_FLASH is set but there's no FLASHDISK or FLASHROM chip\n");
+	}
+	else
+	{
+		if (!has(DISK))
+			osd_printf_error("DISK isn't set but m_sys_config says there's a hard disk\n");
+
+		if (has(FLASHDISK))
+			osd_printf_error("FLASHDISK is set but SYSCONFIG_FLASH isn't\n");
+	}
+
+	if (has(FUD) != has_solo2)
+		osd_printf_error("FUD should be set only when the CHIPID is CHIPID_ASIC_SOLO2 or CHIPID_ASIC_UTVDEV\n");
+
+	if (has(USB) && !has(FUD))
+		osd_printf_error("USB needs FUD\n");
+
+	if (has(HWMODEM) && has(SWMODEM))
+		osd_printf_error("HWMODEM and SWMODEM can't both be set\n");
+}
+
+void webtv2_state::device_resolve_objects()
+{
+	game_driver driver = machine().system();
+
+	uint32_t drcopts = MIPS3DRC_FASTEST_OPTIONS;
+	if(!has(FUD))
+		drcopts |= MIPS3DRC_INVARIANT_FASTRAM | MIPS3DRC_SMC_CHECK_PVARI;
+	else if(strcmp(driver.name, "wtv2wld") != 0)
+		drcopts |= MIPS3DRC_SMC_CHECK_PVARI;
+
+	m_maincpu->mips3drc_set_options(drcopts);
+
+	uint32_t usable_ram_size = std::min((uint32_t)m_ram_size, MAX_RAM_SIZE);
+	// FUD is mapped to RAM, so this walks around that address map. Used in the UTV
+	const uint32_t FUD_ADDRSPACE_START = 0x00800cf0;
+	const uint32_t FUD_ADDRSPACE_END   = 0x00800cff;
+	if (has(FUD) && usable_ram_size > FUD_ADDRSPACE_START)
+	{
+		m_maincpu->add_fastram(0x00000000, FUD_ADDRSPACE_START - 1, false, m_mainram);
+
+		if (usable_ram_size > FUD_ADDRSPACE_END)
+			m_maincpu->add_fastram(FUD_ADDRSPACE_END + 1, (usable_ram_size - 1), false, &m_mainram[(FUD_ADDRSPACE_END + 1) / 4]);
+	}
+	else
+	{
+		m_maincpu->add_fastram(0x00000000, (usable_ram_size - 1), false, m_mainram);
+	}
+}
+
+void webtv2_state::base_init()
+{
+	//
+}
+
+void webtv2_state::machine_start()
+{
+	m_reset_count = 0x00000000;
+
+	if (has(FUD))
+	{
+		m_utv_wince_scan = timer_alloc(FUNC(webtv2_state::utv_wince_scan), this);
+
+		machine().save().register_postload(save_prepost_delegate(FUNC(webtv2_state::utv_wait_reset), this));
+	}
+}
+
+void webtv2_state::machine_reset()
+{
+	m_reset_count++;
+
+	install_flashdisk();
+
+	if (m_utv_wince_scan)
+		utv_wait_reset();
+
+	game_driver driver = machine().system();
+
+	if (m_reset_count <= 3 && has(FUD))
+	{
+		popmessage("NOTE: Startup may take several minutes.\nPress F1 to power on once the power LED stops blinking.\n");
+	}
+	else if (m_reset_count == 1)
+	{
+		if ((strcmp(driver.name, "wtv2jpc") == 0 || strcmp(driver.name, "wtv2jpp") == 0) && (m_serial_id->direct_read(4) & 0xf0) == 0x10)
+			popmessage("NOTE: Press F1 to power on once the power LED stops blinking.\nAlso, your Philips Magnavox SSID may cause connection issues. Try enabling audible dialing or connecting from the minibrowser if you have issues.");
+		else
+			popmessage("NOTE: Press F1 to power on once the power LED stops blinking.");
+	}
+}
+
+void webtv2_state::reset_hack(int state)
+{
+	if (state && has_han())
+		m_hanasic->prepare_for_reset();
+}
+
+void webtv2_state::build_webtv_device(machine_config &config, cpu_type_t cpu, XTAL cpu_clock, mem_size_t ram_size, mem_size_t rom_size, uint32_t chip_id, uint32_t sys_config, uint32_t device_config, XTAL aud_clock)
 {
 	m_ram_size = ram_size;
 	m_rom_size = rom_size;
-	m_flash_size = webtv2_state::MEM_0MB;
+	m_flash_size = MEM_0MB;
+	m_cpu_type = cpu;
 	m_chip_id = chip_id;
+	m_sys_config = sys_config;
 	m_device_config = device_config;
 
-	bool is_utv = ((m_device_config & webtv2_state::FUD) != 0x00);
+	const bool is_utv = has(FUD);
 
 	config.set_default_layout(layout_webtv);
 
-	if (cpu == webtv2_state::MIPS_R4640_BE)
+	if (cpu == MIPS_R4640_BE)
 		R4640BE(config, m_maincpu, cpu_clock);
-	else if (cpu == webtv2_state::MIPS_R4640_LE)
+	else if (cpu == MIPS_R4640_LE)
 		R4640LE(config, m_maincpu, cpu_clock);
-	else if (cpu == webtv2_state::MIPS_RM5230_BE || cpu == webtv2_state::MIPS_RM5231_BE)
+	else if (cpu == MIPS_RM5230_BE || cpu == MIPS_RM5231_BE)
 		RM5230BE(config, m_maincpu, cpu_clock);
-	else if (cpu == webtv2_state::MIPS_RM5230_LE || cpu == webtv2_state::MIPS_RM5231_LE)
+	else if (cpu == MIPS_RM5230_LE || cpu == MIPS_RM5231_LE)
 		RM5230LE(config, m_maincpu, cpu_clock);
 
 	m_maincpu->set_icache_size(0x2000);
 	m_maincpu->set_dcache_size(0x2000);
 
 	// Using a generous DRC cache for WinCE platforms.
-	if (is_utv || cpu == webtv2_state::MIPS_RM5230_LE || cpu == webtv2_state::MIPS_RM5231_LE)
+	if (is_utv || cpu == MIPS_RM5230_LE || cpu == MIPS_RM5231_LE)
 		m_maincpu->set_drc_cache_size(256 * 1024 * 1024);
 	// Using the default 32MB for other boxes.
 	else
@@ -351,123 +490,14 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	m_maincpu->add_cacheinval_skipped_pc(0x80ebc5c8);
 	m_maincpu->add_cacheinval_skipped_pc(0x80ebc470);
 
-	if (!(m_device_config & webtv2_state::CUSTOM_ADDRMAP))
+	if (!has(CUSTOM_ADDRMAP))
 		m_maincpu->set_addrmap(AS_PROGRAM, &webtv2_state::base_addrmap);
 
-	if (m_device_config & webtv2_state::DISK)
-	{
-		ATA_INTERFACE(config, m_ata).options(ata_devices, "hdd", nullptr, true);
-		if (m_device_config & webtv2_state::HAN)
-		{
-			m_ata->irq_handler().set(m_hanasic, FUNC(han_asic_device::irq_ide1_w));
-		}
-		else
-		{
-			m_ata->irq_handler().set(m_soloasic, FUNC(solo_asic_device::irq_ide1_w));
-			m_ata->dmarq_handler().set(m_soloasic, FUNC(solo_asic_device::dmarq_ide1_w));
-		}
-	}
-
-	// Flash in bank1 only works if there's flash in bank0
-	// This is just a requirment for this MAME driver, not nessisarly for hardware.
-
-	if (m_device_config & webtv2_state::FUJITSU_1MB_FLASH)
-	{
-		FUJITSU_29F400T_16BIT(config, m_bank0_flash0, 0);
-		FUJITSU_29F400T_16BIT(config, m_bank0_flash1, 0);
-		m_flash_size = webtv2_state::MEM_1MB;
-
-		if (!(m_device_config & webtv2_state::ROM))
-		{
-			FUJITSU_29F400T_16BIT(config, m_bank1_flash0, 0);
-			FUJITSU_29F400T_16BIT(config, m_bank1_flash1, 0);
-		}
-	}
-	else if (m_device_config & webtv2_state::AMD_2MB_FLASH)
-	{
-		AMD_29F800B_16BIT(config, m_bank0_flash0, 0);
-		AMD_29F800B_16BIT(config, m_bank0_flash1, 0);
-		m_flash_size = webtv2_state::MEM_2MB;
-
-		if (!(m_device_config & webtv2_state::ROM))
-		{
-			AMD_29F800B_16BIT(config, m_bank1_flash0, 0);
-			AMD_29F800B_16BIT(config, m_bank1_flash1, 0);
-		}
-	}
-	else if (m_device_config & webtv2_state::AMD_4MB_FLASH)
-	{
-		AMD_29LV160B_16BIT(config, m_bank0_flash0, 0);
-		AMD_29LV160B_16BIT(config, m_bank0_flash1, 0);
-		m_flash_size = webtv2_state::MEM_4MB;
-
-		if (!(m_device_config & webtv2_state::ROM))
-		{
-			AMD_29LV160B_16BIT(config, m_bank1_flash0, 0);
-			AMD_29LV160B_16BIT(config, m_bank1_flash1, 0);
-		}
-	}
-	else if (m_device_config & webtv2_state::MX_4MB_FLASH)
-	{
-		MACRONIX_29F1610_16BIT(config, m_bank0_flash0, 0);
-		MACRONIX_29F1610_16BIT(config, m_bank0_flash1, 0);
-		m_flash_size = webtv2_state::MEM_4MB;
-
-		if (!(m_device_config & webtv2_state::ROM))
-		{
-			MACRONIX_29F1610_16BIT(config, m_bank1_flash0, 0);
-			MACRONIX_29F1610_16BIT(config, m_bank1_flash1, 0);
-		}
-	}
-
-	if (m_device_config & webtv2_state::FLASHDISK)
-	{
-		// DOC2000-style chip
-		MDOC_COLLECTION(config, m_mdoc, 0, [](mdoc_collection &mdoc, machine_config &dconfig) {
-			mdoc.add_chip(dconfig, 0, 0, MD2810_D08);
-		});
-
-		// Naked NAND style chip
-		TOSHIBA_TC58V64BFT(config, m_naked_nand);
-		m_naked_nand->rnb_wr_callback().set(m_soloasic, FUNC(solo_asic_device::nand_rb_w));
-	}
-
-	if (m_device_config & webtv2_state::DTV01_SAT_TUNER)
-	{
-		L64734(config, m_l64734_tun0, 0x18);
-		L64734(config, m_l64734_tun1, 0x1a);
-	}
-	
-	if (m_device_config & webtv2_state::DTV02_SAT_TUNER)
-	{
-		CX24110(config, m_cx24110_tun0, 0xa8);
-		CX24110(config, m_cx24110_tun1, 0xaa);
-	}
-
-	if (m_device_config & webtv2_state::NTSCM_CBL_TUNER || m_device_config & webtv2_state::NTSCJ_CBL_TUNER)
-		TUNER(config, m_tuner, 0xc2);
-
-	if (m_device_config & webtv2_state::BT827_MEDIA_IN)
-		BT827(config, m_bt827_in, 0x88);
-
-	if (m_device_config & webtv2_state::BT835_MEDIA_IN)
-		BT835(config, m_bt835_in, 0x88);
-
-	if (m_device_config & webtv2_state::HWD_AVC)
-	{
-		HWD_MPEGENC(config, m_hwd_mpegenc);
-		HWD_HUBBY(config, m_hwd_hubby, 0xd8);
-	}
-
-	DS2401(config, m_serial_id, 0);
-
-	I2C_24C01(config, m_nvram, 0);
-
-	XTAL bus_clock = cpu_clock / 2;
+	XTAL bus_clock = sysconfig_busspeed(cpu_clock, sys_config);
 
 	m_maincpu->set_system_clock(bus_clock.value());
 
-	bool softmodem_enabled = ((m_device_config & webtv2_state::SWMODEM) != 0x00);
+	const bool softmodem_enabled = has(SWMODEM);
 
 	SOLO_ASIC(config, m_soloasic, bus_clock, chip_id, sys_config, aud_clock.value(), softmodem_enabled, is_utv);
 	m_soloasic->set_serial_id(m_serial_id);
@@ -476,6 +506,7 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	m_soloasic->sda_r_callback().set(FUNC(webtv2_state::iic_sda_r));
 	m_soloasic->sda_w_callback().set(FUNC(webtv2_state::iic_sda_w));
 
+	// This connects PP_* lines
 	auto pport_device_options = [] (device_slot_interface &slot) {
 #ifndef WTV_RELEASE
 		centronics_devices(slot);
@@ -488,39 +519,383 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	};
 	m_soloasic->connect_pport_centronics(config, "pport", pport_device_options, nullptr);
 
-	if (m_device_config & webtv2_state::HAN)
+	// This connects SOLO's RIO_* lines to different devices
+	build_rio_bus(config);
+
+	// This connects SOLO's RIO_EXP_* lines to different devices
+	build_expansion_bus(config);
+
+	// This connects SOLO's IIC_CLK and IIC_DATA lines to different devices
+	build_iic_bus(config);
+
+	// This connects SOLO's ID_DATA one-wire line to the DS2401 chip
+	DS2401(config, m_serial_id, 0);
+
+	// Appears to be directly on the CPU bus instead of any SOLO bus (RIO, expansion etc...)
+	if (has_han())
 	{
 		HAN_ASIC(config, m_hanasic);
 		m_hanasic->set_ata(m_ata);
 	}
 
-	if (m_device_config & webtv2_state::FUD)
+	// UltimateTV boxes have a FUD chips that provide a PCI bus
+	if (has(FUD))
+		build_pci_bus(config);
+
+	// This allows mouse and ethernet networking support via an in-memory API in MAME
+	// Requires a custom approm and isn't really compatible with hardware
+	setup_fartapi(config);
+}
+
+void webtv2_state::base_addrmap(address_map &map)
+{
+	// The Echostar firmware TLB table maps virtual 0x10000000 to physical 0x80000000 so bit 31 needs to be available
+	map.global_mask(has_han() ? 0x9fffffff : 0x1fffffff);
+
+	uint32_t usable_ram_size = std::min((uint32_t)m_ram_size, MAX_RAM_SIZE);
+	if (usable_ram_size == MAX_RAM_SIZE)
+		map(0x00000000, (usable_ram_size - 1)).ram().share("mainram");
+	else
+		map(0x00000000, (usable_ram_size - 1)).ram().mirror(MAX_RAM_SIZE - usable_ram_size).share("mainram");
+
+	map(0x04000000, 0x0400ffff).m(m_soloasic, FUNC(solo_asic_device::map));
+
+	if (m_flash_size > 0)
 	{
-		PCI_ROOT(config, "pci", 0);
-		UTV_PCI_HOST(config, m_pcihost, 0, "maincpu");
-
-		FUD_ASIC(config, m_fudasic);
-
-		if (m_device_config & webtv2_state::HWD_AVC)
-			m_fudasic->set_my_shows_gpio_type(fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_DISABLED);
-		else if ((chip_id >> 24) == 0x09)
-			m_fudasic->set_my_shows_gpio_type(fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_LO);
+		if (has(BANK0_IS_DIAG))
+			map(0x1f400000, 0x1fffffff).rw(FUNC(webtv2_state::bank0_flash_r), FUNC(webtv2_state::bank0_flash_w)).mask(m_flash_size - 1).share("bank0");
 		else
-			m_fudasic->set_my_shows_gpio_type(fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_HI);
+			map(0x1f000000, 0x1f3fffff).rw(FUNC(webtv2_state::bank0_flash_r), FUNC(webtv2_state::bank0_flash_w)).mask(m_flash_size - 1).share("bank0");
+	}
 
-		m_fudasic->ca_card_present_callback().set(m_soloasic, FUNC(solo_asic_device::ca_card_present));
+	uint32_t usable_rom_size = std::min((uint32_t)m_rom_size, MAX_ROM_SIZE);
+	uint32_t rom_adr_start = 0x1f800000;
+	if (has(BANK0_IS_BFE))
+		rom_adr_start = 0x1fc00000;
+	uint32_t rom_adr_end = rom_adr_start + (usable_rom_size - 1);
+	if (has(MASKROM) && (usable_rom_size == MAX_ROM_SIZE || has(BANK0_IS_DIAG) || has(BANK0_IS_BFE)))
+		map(rom_adr_start, rom_adr_end).region("bank1", 0x000000).rom();
+	else if (has(MASKROM))
+		map(rom_adr_start, rom_adr_end).region("bank1", 0x000000).rom().mirror(MAX_ROM_SIZE - usable_rom_size);
+	else if (has(BANK0_IS_DIAG) || has(BANK0_IS_BFE))
+		map(rom_adr_start, rom_adr_end).rw(FUNC(webtv2_state::bank1_flash_r), FUNC(webtv2_state::bank1_flash_w)).share("bank1");
+	else
+		map(rom_adr_start, 0x1fffffff).rw(FUNC(webtv2_state::bank1_flash_r), FUNC(webtv2_state::bank1_flash_w)).mask(usable_rom_size - 1).share("bank1");
 
-		if (m_device_config & webtv2_state::USB)
+	if (has(DISK))
+	{
+		if (has_han())
+			map(0x80000000, 0x800003ff).m(m_hanasic, FUNC(han_asic_device::map));
+		else
+			map(0x1e400000, 0x1e80001f).m(m_soloasic, FUNC(solo_asic_device::ide_map));
+
+		// There's another internal SOLO IDE controller @ 0x1d400000 with RIO device 2 interrupts.
+		// If you want to define another IDE drive you can use a custom addrmap for the device.
+	}
+
+	if (has(HWMODEM) && !has(L64734_SAT_TUNER | CX24110_SAT_TUNER))
+		map(0x1e000000, 0x1e00001f).m(m_soloasic, FUNC(solo_asic_device::hardware_modem_map));
+
+	if (has(PEKOE))
+	{
+		map(0x00f00000, 0x00f0001f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
+		map(0x04800000, 0x0480001f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
+		map(0x04804000, 0x0480401f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
+		map(0x04f00000, 0x04f0001f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
+	}
+
+	if (has(FUD))
+	{
+		map(0x00800cf0, 0x00800cff).m(m_pcihost, FUNC(utv_pci_host_device::config_access_map));
+		map(0x10000cf0, 0x10000cff).m(m_pcihost, FUNC(utv_pci_host_device::config_access_map));
+	}
+
+	if (has(HWD_AVC))
+		map(hwd_mpegenc_device::DEFAULT_BUS_BASE, hwd_mpegenc_device::DEFAULT_BUS_BASE + (hwd_mpegenc_device::DEFAULT_BUS_SIZE - 1)).m(m_hwd_mpegenc, FUNC(hwd_mpegenc_device::map));
+}
+
+//
+// SOLO RIO Bus
+//
+// RIO Device 0: 0x1e000000-0x1e3fffff
+//                  LC2 hardware modem
+// RIO Device 1: 0x1e400000-0x1e7fffff
+//                  Primary LC2/UTV IDE, main registers. RIO_DINT[1] attached for the primary IDE
+// RIO Device 2: 0x1e800000-0x1ebfffff
+//                  Primary LC2/UTV IDE, alternate registers registers (@ 0x1e800018)
+// RIO Device 3: 0x1ec00000-0x1effffff
+//                  Flash disk: wtv2npl (LC2.5) and wtv2ncl (BPS) DiskOnChip OR wtv2npl (LC2.5) naked NAND. wtv2ncl (BPS) naked NAND gets mapped differently.
+// RIO Device 4: 0x1d000000-0x1d3fffff
+//                  Not known to be used
+// RIO Device 5: 0x1d400000-0x1d7fffff
+//                  Secondary LC2 IDE, main registers. RIO_DINT[5] attached for the secondary IDE
+// RIO Device 6: 0x1d800000-0x1dbfffff
+//                  Secondary LC2 IDE, alternate registers registers (@ 0x1e800018)
+//                  wtv2hwd uses this for its MPEG encoder @ 0x1d800000-0x1d80001f
+// RIO Device 7: 0x1dc00000-0x1dffffff
+//                  Not known to be used
+//
+// ROM banks:
+//   Bank 0 [ROML]:
+//     0x1f000000-0x1f3fffff / 0x9f000000-0x9f3fffff / 0xbf000000-0xbf3fffff
+//       Typically FLASHROM
+//  Diagnostic Space:
+//     0x1f400000-0x1f7fffff / 0x9f400000-0x9f7fffff / 0xbf400000-0xbf7fffff
+//       Extra 4MB space. Named "Diagnostic Space" in SOLO_ASIC_Programmer_Model.pdf
+//       wtv2wld's flash chips are mapped here
+//       wtv2ncl's Naked NAND is mapped here
+//   Bank 1 [ROMU]:
+//     0x1f800000-0x1fffffff / 0x9f800000-0x9fffffff / 0xbf800000-0xbfffffff
+//       MASKROM or FLASHROM, CPU reset vector @ 0x1fc00000
+//
+// Default RIO address (and CE on the SOLO2) levels are strapped on the board and are used to set the SYSCONFIG value
+//
+
+void webtv2_state::build_rio_bus(machine_config &config)
+{
+	// Mask ROM chips live here too but in MAME they're setup via a ROM_REGION
+	build_flashrom_array(config);
+
+	// IDE disk
+	if (has(DISK))
+	{
+		ATA_INTERFACE(config, m_ata).options(ata_devices, "hdd", nullptr, true);
+
+		// The wtv2esr IDE is behind HAN instead of sitting directly on the RIO bus
+		if (has_han())
 		{
-			UTV_OHCI(config, m_usb);
-			m_usb->irq_callback().set(m_fudasic, FUNC(fud_asic_device::set_usb_irq));
+			m_ata->irq_handler().set(m_hanasic, FUNC(han_asic_device::irq_ide1_w));
+		}
+		else
+		{
+			m_ata->irq_handler().set(m_soloasic, FUNC(solo_asic_device::irq_ide1_w));
+			m_ata->dmarq_handler().set(m_soloasic, FUNC(solo_asic_device::dmarq_ide1_w));
 		}
 	}
 
-	if (m_device_config & webtv2_state::PEKOE)
+	// Flash NAND chips
+	if (has(FLASHDISK))
+	{
+		// DOC2000-style chip
+		MDOC_COLLECTION(config, m_mdoc, 0, [](mdoc_collection &mdoc, machine_config &dconfig) {
+			mdoc.add_chip(dconfig, 0, 0, MD2810_D08);
+		});
+
+		// Naked NAND style chip
+		TOSHIBA_TC58V64BFT(config, m_naked_nand);
+		m_naked_nand->rnb_wr_callback().set(m_soloasic, FUNC(solo_asic_device::nand_rb_w));
+	}
+
+	// Hollywood MPEG encoder
+	if (has(HWD_AVC))
+		HWD_MPEGENC(config, m_hwd_mpegenc);
+}
+
+//
+// WebTV can store the approm across flash chips. The approm firmware is upgradable over a network.
+//
+// There's two 16-bit flash chips striped across a 32-bit bus. The chip with the upper 16-bits is labeled U0501, and lower is U0502.
+//
+// WebTV supports flash configurations to allow 1MB (2 x 4Mbit chips), 2MB (2 x 8Mbit chips) and 4MB (2 x 16Mbit chips) approm images.
+// The 1MB flash configuration seems possible but it's unknown if it was used, 2MB flash configuration was released to the public
+// and it seemed a 4MB flash configuration was used for debug builds during approm development, for a prototype Japan box and for the WLD100 box.
+//
+// The flash chips are usually addressed as "bank0" which gives a max of 4MB of flash. That can be doubled up to 8MB if you use "bank1" which is
+// usually reserved for the BootROM on mask ROM chips.
+//
+// 1MB:          AM29F400AT  + AM29F400AT (citation needed)
+// Production:   AM29F800BT  + AM29F800BT
+// 4MB debug/JP: MX29F1610   + MX29F1610  (citation needed)
+// 8MB WLD100:   AM29LV160BB + AM29LV160BB (x2 across bank1 for 8MB)
+//
+// WebTV supported SO-44 flash chips:
+//
+// Fujitsu:
+//    MBM29F400B:  bottom bs, 5v 4Mbit  device id=0x22ab
+//    MBM29F400T:  top bs,    5v 4Mbit  device id=0x2223 (have MAME support)
+//    MBM29F800B:  bottom bs, 5v 8Mbit  device id=0x2258
+//    MBM29F800T:  top bs,    5v 8Mbit  device id=0x22d6
+//
+// AMD:
+//    AM29F400AB:  bottom bs, 5v 4Mbit  device id=0x22ab
+//    AM29F400AT:  top bs,    5v 4Mbit  device id=0x2223
+//    AM29F800BB:  bottom bs, 5v 8Mbit  device id=0x2258 (have MAME support)
+//    AM29F800BT:  top bs,    5v 8Mbit  device id=0x22d6
+//    AM29LV160BT: top bs,    3v 16Mbit device id=0x22c4
+//    AM29LV160BB: bottom bs, 3v 16Mbit device id=0x22c4 (have MAME support)
+//
+// Macronix:
+//    MX29F1610:   top bs,    5v 16Mbit device id=0x00f1 (have MAME support)
+//
+// bank0_flash0 = U0501
+// bank0_flash1 = U0502
+// bank1_flash0 = U0503 (if flash, usually ROM)
+// bank1_flash1 = U0504 (if flash, usually ROM)
+//
+// NOTE: if you dump these chips you may need to byte swap the output.
+//       The bus is big-endian when the CPU is in big-endian mode.
+//
+
+template <typename T>
+void webtv2_state::add_flashrom_array(machine_config &config, const T &type, mem_size_t size)
+{
+	type(config, m_bank0_flash0, 0);
+	type(config, m_bank0_flash1, 0);
+
+	m_flash_size = size;
+
+	// Flash in bank1 only works if there's flash in bank0
+	// This is just a requirment for this MAME driver, not nessisarly for hardware.
+	if (!has(MASKROM))
+	{
+		type(config, m_bank1_flash0, 0);
+		type(config, m_bank1_flash1, 0);
+	}
+}
+
+void webtv2_state::build_flashrom_array(machine_config &config)
+{
+	if (has(FUJITSU_1MB_FLASH))
+		add_flashrom_array(config, FUJITSU_29F400T_16BIT, MEM_1MB);
+	else if (has(AMD_2MB_FLASH))
+		add_flashrom_array(config, AMD_29F800B_16BIT, MEM_2MB);
+	else if (has(AMD_4MB_FLASH))
+		add_flashrom_array(config, AMD_29LV160B_16BIT, MEM_4MB);
+	else if (has(MX_4MB_FLASH))
+		add_flashrom_array(config, MACRONIX_29F1610_16BIT, MEM_4MB);
+}
+
+uint32_t webtv2_state::bank0_flash_r(offs_t offset)
+{
+	uint16_t upper_value = m_bank0_flash0->read(offset);
+	uint16_t lower_value = m_bank0_flash1->read(offset);
+
+	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
+		return (upper_value << 0x10) | (lower_value << 0x00);
+	else
+		return (lower_value << 0x10) | (upper_value << 0x00);
+}
+
+void webtv2_state::bank0_flash_w(offs_t offset, uint32_t data)
+{
+	uint16_t upper_value = data >> 0x10;
+	uint16_t lower_value = data >> 0x00;
+
+	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
+	{
+		m_bank0_flash0->write(offset, upper_value & 0xffff);
+		m_bank0_flash1->write(offset, lower_value & 0xffff);
+	}
+	else
+	{
+		m_bank0_flash0->write(offset, lower_value & 0xffff);
+		m_bank0_flash1->write(offset, upper_value & 0xffff);
+	}
+}
+
+uint32_t webtv2_state::bank1_flash_r(offs_t offset)
+{
+	uint16_t upper_value = m_bank1_flash0->read(offset);
+	uint16_t lower_value = m_bank1_flash1->read(offset);
+
+	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
+		return (upper_value << 0x10) | (lower_value << 0x00);
+	else
+		return (lower_value << 0x10) | (upper_value << 0x00);
+}
+
+void webtv2_state::bank1_flash_w(offs_t offset, uint32_t data)
+{
+	uint16_t upper_value = data >> 0x10;
+	uint16_t lower_value = data >> 0x00;
+
+	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
+	{
+		m_bank1_flash0->write(offset, upper_value & 0xffff);
+		m_bank1_flash1->write(offset, lower_value & 0xffff);
+	}
+	else
+	{
+		m_bank1_flash0->write(offset, lower_value & 0xffff);
+		m_bank1_flash1->write(offset, upper_value & 0xffff);
+	}
+}
+
+// This is called on reset sets up either a naked NAND flash or DOC nand depending on what's set in the input port (and this is a flashdisk box)
+void webtv2_state::install_flashdisk()
+{
+	if (has(FLASHDISK))
+	{
+		address_space &space = m_maincpu->space(AS_PROGRAM);
+
+		// SPOT version 8 == dinky chip in the BPS
+		const bool spotver8 = (m_chip_id & (CHIPID_ASIC_MASK | CHIPID_REV_MASK)) == CHIPID_ASIC_DINKY;
+		const bool use_naked_nand = m_flashdisk_cfg.read_safe(0) & 0x01;
+
+		const offs_t rio_doc2k_base = 0x1ec00000;
+		const offs_t rio_doc2k_size = 0x00008000;
+		space.unmap_readwrite(rio_doc2k_base, rio_doc2k_base + (rio_doc2k_size - 1));
+		m_mdoc->set_nvram_save(!use_naked_nand);
+
+		// NOTE: if SPOT version == 8 it sets a gUsingDinkyNakedNAND global value inside flRegisterComponents->flRegisterDOCSOC since the RIO base is different.
+		const offs_t rio_nnand_base = spotver8 ? 0x1f400000 : 0x1ec00000;
+		const offs_t rio_nnand_size = 0x00000020;
+		space.unmap_readwrite(rio_nnand_base, rio_nnand_base + (rio_nnand_size - 1));
+		m_naked_nand->set_nvram_save(use_naked_nand);
+
+		if (use_naked_nand)
+			space.install_readwrite_handler(rio_nnand_base, rio_nnand_base + (rio_nnand_size - 1), read32sm_delegate(*this, FUNC(webtv2_state::naked_nand_r)), write32sm_delegate(*this, FUNC(webtv2_state::naked_nand_w)));
+		else
+			space.install_readwrite_handler(rio_doc2k_base, rio_doc2k_base + (rio_doc2k_size - 1), read32sm_delegate(*m_mdoc, FUNC(mdoc_collection::read32)), write32sm_delegate(*m_mdoc, FUNC(mdoc_collection::write32)));
+	}
+}
+
+uint32_t webtv2_state::naked_nand_r(offs_t offset)
+{
+	return m_naked_nand->data_r();
+}
+
+void webtv2_state::naked_nand_w(offs_t offset, uint32_t data)
+{
+	switch (offset & 0x3)
+	{
+		case 0x0:
+			m_naked_nand->data_w(data & 0xff);
+			break;
+
+		case 0x1:
+			m_naked_nand->address_w(data & 0xff);
+			break;
+
+		case 0x2:
+			m_naked_nand->command_w(data & 0xff);
+			break;
+
+		default:
+			break;
+	}
+}
+
+//
+// SOLO RIO Expasion Bus
+//
+// Expansion Device 1: 0x04800000-0x04ffffff
+// Expansion Device 2: 0x05000000-0x057fffff
+// Expansion Device 3: 0x05800000-0x05ffffff
+// Expansion Device 4: 0x06000000-0x067fffff
+// Expansion Device 5: 0x06800000-0x06ffffff
+// Expansion Device 6: 0x07000000-0x077fffff
+// Expansion Device 7: 0x07800000-0x07ffffff
+//
+// The Device ID is found +0x007ffff0 into the expansion device map.
+//
+
+void webtv2_state::build_expansion_bus(machine_config &config)
+{
+	if (has(PEKOE))
 		WTV_PEKOEDBG(config, m_pekoe);
 
-	if (m_device_config & webtv2_state::WEBTV_PORT)
+	if (has(WEBTV_PORT))
 	{
 		WTVPORT(config, m_wtvport);
 		m_wtvport->set_space(m_maincpu, AS_PROGRAM, WTVPORT_BASE);
@@ -536,7 +911,176 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 		for (uint32_t slot = 0; slot < WTVPORT_MAX_DEVICES; slot++)
 			WTVPORT_SLOT(config, util::string_format("wtvport%u", slot + 1).c_str(), m_wtvport, slot, wtvport_device, nullptr);
 	}
+}
 
+// Nothing answered a WebTV Port access (empty slot).
+void webtv2_state::wtvport_timeout(offs_t offset, uint32_t data)
+{
+	const bool write = (data != 0);
+
+	m_soloasic->wtvport_timeout(offset, write);
+
+	if (!write)
+		m_maincpu->bus_error();
+}
+
+//
+// SOLO I2C/IIC Bus
+//
+// There's a few known devices that can sit on this bus:
+//
+//	Address		Device
+//	0x18/0x19	UltimateTV's LSI L64734 tuner 0
+//	0x1a/0x1b	UltimateTV's LSI L64734 tuner 1
+//	0xa8/0xa9	UltimateTV's Conexant CX24110 tuner 0
+//	0xaa/0xab	UltimateTV's Conexant CX24110 tuner 1
+//	0x88/0x89	Rockwell/BrookTree Bt827 or Rockwell/BrookTree Bt835 media in/out
+//	0x8c/0x8d	Philips SAA7187 video encoder
+//				Used for the S-Video and composite out
+//	0xa0/0xa1	Atmel AT24C01A EEPROM NVRAM
+//				Used for the encryption shared secret (0x14), crash log counter (0x23) and other settings
+//	0xb6/0xb7	9850 audio encoder
+//	0xc2		ALPS tuner
+//	0xd8/0xd9	"Hubby" video decoder in the US-HWD/wtv2hwd box (smells like a Samsung KS0127)
+//
+
+void webtv2_state::build_iic_bus(machine_config &config)
+{
+	if (has(L64734_SAT_TUNER))
+	{
+		L64734(config, m_l64734_tun0, 0x18);
+		L64734(config, m_l64734_tun1, 0x1a);
+	}
+
+	if (has(CX24110_SAT_TUNER))
+	{
+		CX24110(config, m_cx24110_tun0, 0xa8);
+		CX24110(config, m_cx24110_tun1, 0xaa);
+	}
+
+	if (has(NTSCM_CBL_TUNER | NTSCJ_CBL_TUNER))
+		TUNER(config, m_tuner, 0xc2);
+
+	if (has(BT827_MEDIA_IN))
+		BT827(config, m_bt827_in, 0x88);
+
+	if (has(BT835_MEDIA_IN))
+		BT835(config, m_bt835_in, 0x88);
+
+	if (has(HWD_AVC))
+		HWD_HUBBY(config, m_hwd_hubby, 0xd8);
+
+	I2C_24C01(config, m_nvram, 0);
+}
+
+uint8_t webtv2_state::iic_sda_r()
+{
+	int sda_bit = 1;
+
+	auto read_sda = [&sda_bit] (auto &device) {
+		sda_bit &= device->sda_read() & 0x1;
+	};
+
+	sda_bit &= (m_nvram->read_sda()) & 0x1;
+
+	if (has(NTSCM_CBL_TUNER | NTSCJ_CBL_TUNER))
+		read_sda(m_tuner);
+
+	if (has(L64734_SAT_TUNER))
+	{
+		read_sda(m_l64734_tun0);
+		read_sda(m_l64734_tun1);
+	}
+
+	if (has(CX24110_SAT_TUNER))
+	{
+		read_sda(m_cx24110_tun0);
+		read_sda(m_cx24110_tun1);
+	}
+
+	if (has(BT827_MEDIA_IN))
+		read_sda(m_bt827_in);
+
+	if (has(BT835_MEDIA_IN))
+		read_sda(m_bt835_in);
+
+	if (has(HWD_AVC))
+		read_sda(m_hwd_hubby);
+
+	return sda_bit;
+}
+
+void webtv2_state::iic_sda_w(uint8_t sda)
+{
+	uint8_t scl = m_soloasic->scl_r();
+
+	auto write_bus = [sda, scl] (auto &device) {
+		device->sda_write(sda);
+		device->scl_write(scl);
+	};
+
+	m_nvram->write_sda(sda);
+	m_nvram->write_scl(scl);
+
+	if (has(NTSCM_CBL_TUNER | NTSCJ_CBL_TUNER))
+		write_bus(m_tuner);
+
+	if (has(L64734_SAT_TUNER))
+	{
+		write_bus(m_l64734_tun0);
+		write_bus(m_l64734_tun1);
+	}
+
+	if (has(CX24110_SAT_TUNER))
+	{
+		write_bus(m_cx24110_tun0);
+		write_bus(m_cx24110_tun1);
+	}
+
+	if (has(BT827_MEDIA_IN))
+		write_bus(m_bt827_in);
+
+	if (has(BT835_MEDIA_IN))
+		write_bus(m_bt835_in);
+
+	if (has(HWD_AVC))
+		write_bus(m_hwd_hubby);
+}
+
+
+//
+// PCI Bus via FUD
+//
+
+void webtv2_state::build_pci_bus(machine_config &config)
+{
+	PCI_ROOT(config, "pci", 0);
+	UTV_PCI_HOST(config, m_pcihost, 0, "maincpu");
+
+	FUD_ASIC(config, m_fudasic);
+
+	if (has(HWD_AVC))
+		m_fudasic->set_my_shows_gpio_type(fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_DISABLED);
+	else if ((m_chip_id & CHIPID_ASIC_MASK) == CHIPID_ASIC_UTVDEV)
+		m_fudasic->set_my_shows_gpio_type(fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_LO);
+	else
+		m_fudasic->set_my_shows_gpio_type(fud_asic_device::myshowsled_gpio_type_t::MYSHOWSLED_BIT_ACTIVE_HI);
+
+	m_fudasic->ca_card_present_callback().set(m_soloasic, FUNC(solo_asic_device::ca_card_present));
+
+	if (has(USB))
+	{
+		UTV_OHCI(config, m_usb);
+		m_usb->irq_callback().set(m_fudasic, FUNC(fud_asic_device::set_usb_irq));
+	}
+}
+
+//
+// wtvmame FART API
+//
+
+void webtv2_state::setup_fartapi(machine_config &config)
+{
 	if (config.options().wtvnet())
 	{
 		WTVNET(config, "wtvnet").set_hostcpu(m_maincpu);
@@ -552,106 +1096,9 @@ void webtv2_state::build_webtv_device(machine_config &config, webtv2_state::cpu_
 	}
 }
 
-void webtv2_state::base_addrmap(address_map &map)
-{
-	// The Echostar firmware TLB table maps virtual 0x10000000 to physical 0x80000000 so bit 31 needs to be available
-	map.global_mask((m_device_config & webtv2_state::HAN) ? 0x9fffffff : 0x1fffffff);
-
-	uint32_t usable_ram_size = std::min((uint32_t)m_ram_size, MAX_RAM_SIZE);
-	if (usable_ram_size == MAX_RAM_SIZE)
-		map(0x00000000, (usable_ram_size - 1)).ram().share("mainram");
-	else
-		map(0x00000000, (usable_ram_size - 1)).ram().mirror(MAX_RAM_SIZE - usable_ram_size).share("mainram");
-
-	map(0x04000000, 0x0400ffff).m(m_soloasic, FUNC(solo_asic_device::map));
-
-	if (m_device_config & webtv2_state::DISK)
-	{
-		if (m_device_config & webtv2_state::HAN)
-			map(0x80000000, 0x800003ff).m(m_hanasic, FUNC(han_asic_device::map));
-		else
-			map(0x1e400000, 0x1e80001f).m(m_soloasic, FUNC(solo_asic_device::ide_map));
-
-		// There's another internal SOLO IDE controller @ 0x1d400000 with RIO device 2 interrupts.
-		// If you want to define another IDE drive you can use a custom addrmap for the device.
-	}
-
-	if ((m_device_config & webtv2_state::HWMODEM) && !(m_device_config & (webtv2_state::DTV01_SAT_TUNER | webtv2_state::DTV02_SAT_TUNER)))
-		map(0x1e000000, 0x1e00001f).m(m_soloasic, FUNC(solo_asic_device::hardware_modem_map));
-
-	if (m_device_config & webtv2_state::PEKOE)
-	{
-		map(0x00f00000, 0x00f0001f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
-		map(0x04800000, 0x0480001f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
-		map(0x04804000, 0x0480401f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
-		map(0x04f00000, 0x04f0001f).m(m_pekoe, FUNC(wtvdbg_pekoe_device::map));
-	}
-
-	if (m_device_config & webtv2_state::FUD)
-	{
-		map(0x00800cf0, 0x00800cff).m(m_pcihost, FUNC(utv_pci_host_device::config_access_map));
-		map(0x10000cf0, 0x10000cff).m(m_pcihost, FUNC(utv_pci_host_device::config_access_map));
-	}
-
-	if (m_device_config & webtv2_state::HWD_AVC)
-		map(hwd_mpegenc_device::DEFAULT_BUS_BASE, hwd_mpegenc_device::DEFAULT_BUS_BASE + (hwd_mpegenc_device::DEFAULT_BUS_SIZE - 1)).m(m_hwd_mpegenc, FUNC(hwd_mpegenc_device::map));
-
-	if (m_flash_size > 0)
-	{
-		if (m_device_config & webtv2_state::BANK0_IS_DIAG)
-			map(0x1f400000, 0x1fffffff).rw(FUNC(webtv2_state::bank0_flash_r), FUNC(webtv2_state::bank0_flash_w)).mask(m_flash_size - 1).share("bank0");
-		else
-			map(0x1f000000, 0x1f3fffff).rw(FUNC(webtv2_state::bank0_flash_r), FUNC(webtv2_state::bank0_flash_w)).mask(m_flash_size - 1).share("bank0");
-	}
-
-	uint32_t usable_rom_size = std::min((uint32_t)m_rom_size, MAX_ROM_SIZE);
-	uint32_t rom_adr_start = 0x1f800000;
-	if (m_device_config & webtv2_state::BANK0_IS_BFE)
-		rom_adr_start = 0x1fc00000;
-	uint32_t rom_adr_end = rom_adr_start + (usable_rom_size - 1);
-	if (m_device_config & webtv2_state::ROM && (usable_rom_size == MAX_ROM_SIZE || m_device_config & webtv2_state::BANK0_IS_DIAG || m_device_config & webtv2_state::BANK0_IS_BFE))
-		map(rom_adr_start, rom_adr_end).region("bank1", 0x000000).rom();
-	else if (m_device_config & webtv2_state::ROM)
-		map(rom_adr_start, rom_adr_end).region("bank1", 0x000000).rom().mirror(MAX_ROM_SIZE - usable_rom_size);
-	else if (m_device_config & webtv2_state::BANK0_IS_DIAG || m_device_config & webtv2_state::BANK0_IS_BFE)
-		map(rom_adr_start, rom_adr_end).rw(FUNC(webtv2_state::bank1_flash_r), FUNC(webtv2_state::bank1_flash_w)).share("bank1");
-	else
-		map(rom_adr_start, 0x1fffffff).rw(FUNC(webtv2_state::bank1_flash_r), FUNC(webtv2_state::bank1_flash_w)).mask(usable_rom_size - 1).share("bank1");
-}
-
-void webtv2_state::base_init()
-{
-	//
-}
-
-void webtv2_state::device_resolve_objects()
-{
-	game_driver driver = machine().system();
-
-	uint32_t drcopts = MIPS3DRC_FASTEST_OPTIONS;
-	if(strcmp(driver.name, "wtv2utv") != 0 && strcmp(driver.name, "wtv2hwd") != 0 && strcmp(driver.name, "wtv2uvd") != 0)
-		drcopts |= MIPS3DRC_INVARIANT_FASTRAM | MIPS3DRC_SMC_CHECK_PVARI;
-	else if(strcmp(driver.name, "wtv2wld") != 0)
-		drcopts |= MIPS3DRC_SMC_CHECK_PVARI;
-
-	m_maincpu->mips3drc_set_options(drcopts);
-
-	uint32_t usable_ram_size = std::min((uint32_t)m_ram_size, MAX_RAM_SIZE);
-	// FUD is mapped to RAM, so this walks around that address map. Used in the UTV
-	const uint32_t FUD_ADDRSPACE_START = 0x00800cf0;
-	const uint32_t FUD_ADDRSPACE_END   = 0x00800cff;
-	if ((m_device_config & webtv2_state::FUD) && usable_ram_size > FUD_ADDRSPACE_START)
-	{
-		m_maincpu->add_fastram(0x00000000, FUD_ADDRSPACE_START - 1, false, m_mainram);
-
-		if (usable_ram_size > FUD_ADDRSPACE_END)
-			m_maincpu->add_fastram(FUD_ADDRSPACE_END + 1, (usable_ram_size - 1), false, &m_mainram[(FUD_ADDRSPACE_END + 1) / 4]);
-	}
-	else
-	{
-		m_maincpu->add_fastram(0x00000000, (usable_ram_size - 1), false, m_mainram);
-	}
-}
+//
+// UltimateTV WinCE idle loop speedup
+//
 
 uint32_t webtv2_state::utv_read_uint32(offs_t physical) const
 {
@@ -676,14 +1123,6 @@ void webtv2_state::utv_wait_reset()
 
 	if (m_utv_wince_scan)
 		m_utv_wince_scan->adjust(attotime::from_seconds(1), 0, attotime::from_seconds(1));
-}
-
-// On startup we check every second for WinCE's code in RAM.
-// Once we find it then we  setup the wait loop hooks and then we no longer need to run utv_wince_scan
-TIMER_CALLBACK_MEMBER(webtv2_state::utv_wince_scan)
-{
-	if (utv_find_wait_loops())
-		m_utv_wince_scan->adjust(attotime::never);
 }
 
 bool webtv2_state::utv_find_wait_loops()
@@ -883,317 +1322,14 @@ bool webtv2_state::utv_ata_bsy_wait_check()
 	return (status == uint8_t(m_ata->cs1_r(6)));
 }
 
-void webtv2_state::machine_start()
+// On startup we check every second for WinCE's code in RAM.
+// Once we find it then we  setup the wait loop hooks and then we no longer need to run utv_wince_scan
+TIMER_CALLBACK_MEMBER(webtv2_state::utv_wince_scan)
 {
-	m_reset_count = 0x00000000;
-
-	if (strcmp(machine().system().name, "wtv2utv") == 0 || strcmp(machine().system().name, "wtv2hwd") == 0 || strcmp(machine().system().name, "wtv2uvd") == 0)
-	{
-		m_utv_wince_scan = timer_alloc(FUNC(webtv2_state::utv_wince_scan), this);
-
-		machine().save().register_postload(save_prepost_delegate(FUNC(webtv2_state::utv_wait_reset), this));
-	}
+	if (webtv2_state::utv_find_wait_loops())
+		m_utv_wince_scan->adjust(attotime::never);
 }
 
-void webtv2_state::machine_reset()
-{
-	m_reset_count++;
-
-	install_flashdisk();
-
-	if (m_utv_wince_scan)
-		utv_wait_reset();
-
-	game_driver driver = machine().system();
-
-	if (m_reset_count <= 3 && (strcmp(driver.name, "wtv2utv") == 0 || strcmp(driver.name, "wtv2hwd") == 0 || strcmp(driver.name, "wtv2uvd") == 0))
-	{
-		popmessage("NOTE: Startup may take several minutes.\nPress F1 to power on once the power LED stops blinking.\n");
-	}
-	else if (m_reset_count == 1)
-	{
-		if ((strcmp(driver.name, "wtv2jpc") == 0 || strcmp(driver.name, "wtv2jpp") == 0) && (m_serial_id->direct_read(4) & 0xf0) == 0x10)
-			popmessage("NOTE: Press F1 to power on once the power LED stops blinking.\nAlso, your Philips Magnavox SSID may cause connection issues. Try enabling audible dialing or connecting from the minibrowser if you have issues.");
-		else
-			popmessage("NOTE: Press F1 to power on once the power LED stops blinking.");
-	}
-}
-
-void webtv2_state::install_flashdisk()
-{
-	if (m_device_config & webtv2_state::FLASHDISK)
-	{
-		address_space &space = m_maincpu->space(AS_PROGRAM);
-
-		// SPOT version 8 == dinky chip in the BPS
-		const bool spotver8 = ((m_chip_id >> 24) == 0x05) && (((m_chip_id >> 20) & 0xf) == 0x0);
-		const bool use_naked_nand = m_flashdisk_cfg.read_safe(0) & 0x01;
-
-		const offs_t rio_doc2k_base = 0x1ec00000;
-		const offs_t rio_doc2k_size = 0x00008000;
-		space.unmap_readwrite(rio_doc2k_base, rio_doc2k_base + (rio_doc2k_size - 1));
-		m_mdoc->set_nvram_save(!use_naked_nand);
-
-		// NOTE: if SPOT version == 8 it sets a gUsingDinkyNakedNAND global value inside flRegisterComponents->flRegisterDOCSOC since the RIO base is different.
-		const offs_t rio_nnand_base = spotver8 ? 0x1f400000 : 0x1ec00000;
-		const offs_t rio_nnand_size = 0x00000020;
-		space.unmap_readwrite(rio_nnand_base, rio_nnand_base + (rio_nnand_size - 1));
-		m_naked_nand->set_nvram_save(use_naked_nand);
-
-		if (use_naked_nand)
-			space.install_readwrite_handler(rio_nnand_base, rio_nnand_base + (rio_nnand_size - 1), read32sm_delegate(*this, FUNC(webtv2_state::naked_nand_r)), write32sm_delegate(*this, FUNC(webtv2_state::naked_nand_w)));
-		else
-			space.install_readwrite_handler(rio_doc2k_base, rio_doc2k_base + (rio_doc2k_size - 1), read32sm_delegate(*m_mdoc, FUNC(mdoc_collection::read32)), write32sm_delegate(*m_mdoc, FUNC(mdoc_collection::write32)));
-	}
-}
-
-uint32_t webtv2_state::naked_nand_r(offs_t offset)
-{
-	return m_naked_nand->data_r();
-}
-
-void webtv2_state::naked_nand_w(offs_t offset, uint32_t data)
-{
-	switch (offset & 0x3)
-	{
-		case 0x0:
-			m_naked_nand->data_w(data & 0xff);
-			break;
-
-		case 0x1:
-			m_naked_nand->address_w(data & 0xff);
-			break;
-
-		case 0x2:
-			m_naked_nand->command_w(data & 0xff);
-			break;
-
-		default:
-			break;
-	}
-}
-
-void webtv2_state::reset_hack(int state)
-{
-	if (state && m_device_config & webtv2_state::HAN)
-		m_hanasic->prepare_for_reset();
-}
-
-// Nothing answered a WebTV Port access (empty slot).
-void webtv2_state::wtvport_timeout(offs_t offset, uint32_t data)
-{
-	const bool write = (data != 0);
-
-	m_soloasic->wtvport_timeout(offset, write);
-
-	if (!write)
-		m_maincpu->bus_error();
-}
-
-//
-// WebTV can store the approm across flash chips. The approm firmware is upgradable over a network.
-//
-// There's two 16-bit flash chips striped across a 32-bit bus. The chip with the upper 16-bits is labeled U0501, and lower is U0502.
-//
-// WebTV supports flash configurations to allow 1MB (2 x 4Mbit chips), 2MB (2 x 8Mbit chips) and 4MB (2 x 16Mbit chips) approm images.
-// The 1MB flash configuration seems possible but it's unknown if it was used, 2MB flash configuration was released to the public
-// and it seemed a 4MB flash configuration was used for debug builds during approm development, for a prototype Japan box and for the WLD100 box.
-//
-// The flash chips are usually addressed as "bank0" which gives a max of 4MB of flash. That can be doubled up to 8MB if you use "bank1" which is 
-// usually reserved for the BootROM on mask ROM chips.
-//
-// 1MB:          AM29F400AT  + AM29F400AT (citation needed)
-// Production:   AM29F800BT  + AM29F800BT
-// 4MB debug/JP: MX29F1610   + MX29F1610  (citation needed)
-// 8MB WLD100:   AM29LV160BB + AM29LV160BB (x2 across bank1 for 8MB)
-//
-// WebTV supported SO-44 flash chips:
-//
-// Fujitsu:
-//    MBM29F400B:  bottom bs, 5v 4Mbit  device id=0x22ab
-//    MBM29F400T:  top bs,    5v 4Mbit  device id=0x2223 (have MAME support)
-//    MBM29F800B:  bottom bs, 5v 8Mbit  device id=0x2258
-//    MBM29F800T:  top bs,    5v 8Mbit  device id=0x22d6
-//
-// AMD:
-//    AM29F400AB:  bottom bs, 5v 4Mbit  device id=0x22ab
-//    AM29F400AT:  top bs,    5v 4Mbit  device id=0x2223
-//    AM29F800BB:  bottom bs, 5v 8Mbit  device id=0x2258 (have MAME support)
-//    AM29F800BT:  top bs,    5v 8Mbit  device id=0x22d6
-//    AM29LV160BT: top bs,    3v 16Mbit device id=0x22c4
-//    AM29LV160BB: bottom bs, 3v 16Mbit device id=0x22c4 (have MAME support)
-//
-// Macronix:
-//    MX29F1610:   top bs,    5v 16Mbit device id=0x00f1 (have MAME support)
-//
-// bank0_flash0 = U0501
-// bank0_flash1 = U0502
-// bank1_flash0 = U0503 (if flash, usually ROM)
-// bank1_flash1 = U0504 (if flash, usually ROM)
-//
-// NOTE: if you dump these chips you may need to byte swap the output.
-//       The bus is big-endian when the CPU is in big-endian mode.
-//
-
-uint32_t webtv2_state::bank0_flash_r(offs_t offset)
-{
-	uint16_t upper_value = m_bank0_flash0->read(offset);
-	uint16_t lower_value = m_bank0_flash1->read(offset);
-
-	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
-		return (upper_value << 0x10) | (lower_value << 0x00);
-	else
-		return (lower_value << 0x10) | (upper_value << 0x00);
-}
-
-void webtv2_state::bank0_flash_w(offs_t offset, uint32_t data)
-{
-	uint16_t upper_value = data >> 0x10;
-	uint16_t lower_value = data >> 0x00;
-
-	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
-	{
-		m_bank0_flash0->write(offset, upper_value & 0xffff);
-		m_bank0_flash1->write(offset, lower_value & 0xffff);
-	}
-	else
-	{
-		m_bank0_flash0->write(offset, lower_value & 0xffff);
-		m_bank0_flash1->write(offset, upper_value & 0xffff);
-	}
-}
-
-uint32_t webtv2_state::bank1_flash_r(offs_t offset)
-{
-	uint16_t upper_value = m_bank1_flash0->read(offset);
-	uint16_t lower_value = m_bank1_flash1->read(offset);
-
-	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
-		return (upper_value << 0x10) | (lower_value << 0x00);
-	else
-		return (lower_value << 0x10) | (upper_value << 0x00);
-}
-
-void webtv2_state::bank1_flash_w(offs_t offset, uint32_t data)
-{
-	uint16_t upper_value = data >> 0x10;
-	uint16_t lower_value = data >> 0x00;
-
-	if (m_maincpu->get_endianness() == ENDIANNESS_BIG)
-	{
-		m_bank1_flash0->write(offset, upper_value & 0xffff);
-		m_bank1_flash1->write(offset, lower_value & 0xffff);
-	}
-	else
-	{
-		m_bank1_flash0->write(offset, lower_value & 0xffff);
-		m_bank1_flash1->write(offset, upper_value & 0xffff);
-	}
-}
-
-// There's a few known devices that can sit on this bus:
-//
-//	Address		Device
-//	0x18/0x19	UltimateTV's LSI L64734 -OR- Conexant CX24110 tuner 0
-//	0x1a/0x1b	UltimateTV's LSI L64734 -OR- Conexant CX24110 tuner 1
-//	0x88/0x89	Rockwell/BrookTree Bt827 or Rockwell/BrookTree Bt835 media in/out
-//	0x8c/0x8d	Philips SAA7187 video encoder
-//				Used for the S-Video and composite out
-//	0xa0/0xa1	Atmel AT24C01A EEPROM NVRAM
-//				Used for the encryption shared secret (0x14), crash log counter (0x23) and other settings
-//	0xb6/0xb7	9850 audio encoder
-//	0xc2		ALPS tuner
-//	0xd8/0xd9	"Hubby" video decoder in the US-HWD/wtv2hwd box (smells like a Samsung KS0127)
-//
-
-uint8_t webtv2_state::iic_sda_r()
-{
-	int sda_bit = 1;
-
-	sda_bit &= (m_nvram->read_sda()) & 0x1;
-
-	if (m_device_config & webtv2_state::NTSCM_CBL_TUNER || m_device_config & webtv2_state::NTSCJ_CBL_TUNER)
-		sda_bit &= (m_tuner->sda_read()) & 0x1;
-
-	if (m_device_config & webtv2_state::DTV01_SAT_TUNER)
-	{
-		sda_bit &= (m_l64734_tun0->sda_read()) & 0x1;
-		sda_bit &= (m_l64734_tun1->sda_read()) & 0x1;
-	}
-
-	if (m_device_config & webtv2_state::DTV02_SAT_TUNER)
-	{
-		sda_bit &= (m_cx24110_tun0->sda_read()) & 0x1;
-		sda_bit &= (m_cx24110_tun1->sda_read()) & 0x1;
-	}
-
-	if (m_device_config & webtv2_state::BT827_MEDIA_IN)
-	{
-		sda_bit &= (m_bt827_in->sda_read()) & 0x1;
-	}
-
-	if (m_device_config & webtv2_state::BT835_MEDIA_IN)
-	{
-		sda_bit &= (m_bt835_in->sda_read()) & 0x1;
-	}
-
-	if (m_device_config & webtv2_state::HWD_AVC)
-	{
-		sda_bit &= (m_hwd_hubby->sda_read()) & 0x1;
-	}
-
-	return sda_bit;
-}
-
-void webtv2_state::iic_sda_w(uint8_t sda)
-{
-	uint8_t scl = m_soloasic->scl_r();
-
-	m_nvram->write_sda(sda);
-	m_nvram->write_scl(scl);
-
-	if (m_device_config & webtv2_state::NTSCM_CBL_TUNER || m_device_config & webtv2_state::NTSCJ_CBL_TUNER)
-	{
-		m_tuner->sda_write(sda);
-		m_tuner->scl_write(scl);
-	}
-
-	if (m_device_config & webtv2_state::DTV01_SAT_TUNER)
-	{
-		m_l64734_tun0->sda_write(sda);
-		m_l64734_tun0->scl_write(scl);
-
-		m_l64734_tun1->sda_write(sda);
-		m_l64734_tun1->scl_write(scl);
-	}
-
-	if (m_device_config & webtv2_state::DTV02_SAT_TUNER)
-	{
-		m_cx24110_tun0->sda_write(sda);
-		m_cx24110_tun0->scl_write(scl);
-
-		m_cx24110_tun1->sda_write(sda);
-		m_cx24110_tun1->scl_write(scl);
-	}
-
-	if (m_device_config & webtv2_state::BT827_MEDIA_IN)
-	{
-		m_bt827_in->sda_write(sda);
-		m_bt827_in->scl_write(scl);
-	}
-
-	if (m_device_config & webtv2_state::BT835_MEDIA_IN)
-	{
-		m_bt835_in->sda_write(sda);
-		m_bt835_in->scl_write(scl);
-	}
-
-	if (m_device_config & webtv2_state::HWD_AVC)
-	{
-		m_hwd_hubby->sda_write(sda);
-		m_hwd_hubby->scl_write(scl);
-	}
-}
 
 ////////////////////////////////////////////
 ////////////////////////////////////////////
@@ -1209,7 +1345,7 @@ void webtv2_state::webtv2_lc2(machine_config& config)
 		MEM_2MB,
 		make_chipid(CHIPID_ASIC_SOLO1, 1, CHIPID_FAB_TOSHIBA),      // 0x03120000
 		SYSCONFIG_LC2_CPU4640_BASE | (7 << SYSCONFIG_BRDREV_SHIFT), // 0x003f8700
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN | webtv2_state::WEBTV_PORT
+		MASKROM | DISK | HWMODEM | NTSCM_CBL_TUNER | BT827_MEDIA_IN | WEBTV_PORT
 	);
 }
 
@@ -1243,7 +1379,7 @@ void webtv2_state::webtv2_jpp(machine_config& config)
 		MEM_4MB,
 		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),                                                       // 0x03320000
 		SYSCONFIG_LC2_CPU5230_BASE | SYSCONFIG_BRDTYPE_LC2J | (2 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_VIDNOINVERT, // 0x002fa220
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::NTSCJ_CBL_TUNER | webtv2_state::BT827_MEDIA_IN
+		MASKROM | DISK | HWMODEM | NTSCJ_CBL_TUNER | BT827_MEDIA_IN
 	);
 }
 
@@ -1274,8 +1410,8 @@ void webtv2_state::webtv2_jpc(machine_config& config)
 		MEM_8MB,
 		MEM_4MB,
 		make_chipid(CHIPID_ASIC_SOLO1, 1, CHIPID_FAB_TOSHIBA),      // 0x03120000
-		SYSCONFIG_LC2_CPU4640_BASE | (6 << SYSCONFIG_BRDREV_SHIFT), // 0x003f8700
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::WEBTV_PORT
+		SYSCONFIG_LC2_CPU4640_BASE | (6 << SYSCONFIG_BRDREV_SHIFT), // 0x003f8600
+		MASKROM | DISK | HWMODEM | WEBTV_PORT
 	);
 }
 
@@ -1309,7 +1445,7 @@ void webtv2_state::webtv2_derby(machine_config& config)
 		MEM_2MB,
 		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),       // 0x03320000
 		SYSCONFIG_LC2_CPU5230_BASE | (10 << SYSCONFIG_BRDREV_SHIFT), // 0x002f8a00
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN | webtv2_state::WEBTV_PORT
+		MASKROM | DISK | SWMODEM | NTSCM_CBL_TUNER | BT827_MEDIA_IN | WEBTV_PORT
 	);
 }
 
@@ -1400,7 +1536,7 @@ void webtv2_state::webtv2_wld(machine_config& config)
 		MEM_4MB,
 		make_chipid(CHIPID_ASIC_SOLO1, 1, CHIPID_FAB_TOSHIBA),                                                                                             // 0x03120000
 		(SYSCONFIG_LC2_CPU5230_BASE & (~SYSCONFIG_BIG_ENDIAN)) | SYSCONFIG_BRDTYPE_LC2J | (9 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_FLASH | SYSCONFIG_PAL, // 0x0027a90c
-		webtv2_state::AMD_4MB_FLASH | webtv2_state::BANK0_IS_DIAG | webtv2_state::HWMODEM | webtv2_state::PEKOE
+		AMD_4MB_FLASH | BANK0_IS_DIAG | HWMODEM | PEKOE
 	);
 }
 
@@ -1425,7 +1561,7 @@ void webtv2_state::webtv2_newplus(machine_config& config)
 		MEM_2MB,
 		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),                                                 // 0x03320000
 		SYSCONFIG_LC2_CPU5230_BASE | (12 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_VIDNOINVERT | SYSCONFIG_FLASH, // 0x002f8c24
-		webtv2_state::ROM | webtv2_state::FLASHDISK | webtv2_state::SWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT827_MEDIA_IN
+		MASKROM | FLASHDISK | SWMODEM | NTSCM_CBL_TUNER | BT827_MEDIA_IN
 	);
 }
 
@@ -1463,7 +1599,7 @@ void webtv2_state::webtv2_newclsc(machine_config& config)
 		MEM_2MB,
 		make_chipid(CHIPID_ASIC_DINKY, 0, CHIPID_FAB_TOSHIBA),                                                                     // 0x05020000
 		SYSCONFIG_LC2_CPU5230_BASE | SYSCONFIG_BRDTYPE_BPS | (1 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_FLASH | SYSCONFIG_UNKNOWN1, // 0x002fd106
-		webtv2_state::ROM | webtv2_state::FLASHDISK | webtv2_state::SWMODEM
+		MASKROM | FLASHDISK | SWMODEM
 	);
 }
 
@@ -1505,7 +1641,7 @@ void webtv2_state::webtv2_estar(machine_config& config)
 		MEM_2MB,
 		make_chipid(CHIPID_ASIC_SOLO1, 3, CHIPID_FAB_TOSHIBA),                                                          // 0x03320000
 		SYSCONFIG_LC2_CPU5230_BASE | SYSCONFIG_BRDTYPE_WEBSTAR | (3 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_CPUENHANCED, // 0x002fc310
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HAN | webtv2_state::SWMODEM | webtv2_state::ESTAR_SAT_TUNER | webtv2_state::BT827_MEDIA_IN,
+		MASKROM | DISK | SWMODEM | ESTAR_SAT_TUNER | BT827_MEDIA_IN,
 		AUD_48kHZ
 	);
 }
@@ -1540,7 +1676,7 @@ void webtv2_state::webtv2_utv(machine_config& config)
 		MEM_2MB,
 		make_chipid(CHIPID_ASIC_SOLO2, 1, CHIPID_FAB_TOSHIBA),                                                         // 0x04120000
 		SYSCONFIG_LC3_CPU5231_BASE | SYSCONFIG_BRDTYPE_LC3DTV | (10 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_SMARTCARD1, // 0x034dea33
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::DTV01_SAT_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB,
+		MASKROM | DISK | SWMODEM | L64734_SAT_TUNER | BT835_MEDIA_IN | FUD | USB,
 		AUD_48kHZ
 	);
 }
@@ -1583,7 +1719,7 @@ void webtv2_state::webtv2_hwd(machine_config& config)
 		make_chipid(CHIPID_ASIC_SOLO2, 1, CHIPID_FAB_TOSHIBA),
 		// 0x032d8233 - This needs a board type 0 on a SOLO2 chip_id to assign US-HWD. Real sysconfig is unknown and needed.
 		SYSCONFIG_LC3_CPU5231_BASE | (2 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_SMARTCARD0,
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::SWMODEM | webtv2_state::NTSCM_CBL_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB | webtv2_state::HWD_AVC,
+		MASKROM | DISK | SWMODEM | NTSCM_CBL_TUNER | BT835_MEDIA_IN | FUD | USB | HWD_AVC,
 		AUD_48kHZ
 	);
 }
@@ -1617,7 +1753,7 @@ void webtv2_state::webtv2_utvdev1(machine_config& config)
 		MEM_2MB,
 		make_chipid(CHIPID_ASIC_UTVDEV, 0, CHIPID_FAB_ESILICON),                                                                            // 0x09040000
 		SYSCONFIG_LC3_CPU5231_BASE | (2 << SYSCONFIG_BRDREV_SHIFT) | SYSCONFIG_CPUMULT2X | SYSCONFIG_CPUHALFMULT | SYSCONFIG_BRDTYPE_OTHER, // 0x038ff233
-		webtv2_state::ROM | webtv2_state::DISK | webtv2_state::HWMODEM | webtv2_state::DTV02_SAT_TUNER | webtv2_state::BT835_MEDIA_IN | webtv2_state::FUD | webtv2_state::USB,
+		MASKROM | DISK | HWMODEM | CX24110_SAT_TUNER | BT835_MEDIA_IN | FUD | USB,
 		AUD_48kHZ
 	);
 }
@@ -1643,21 +1779,14 @@ ROM_END
 
 
 //   YEAR  NAME      PARENT  COMPAT  MACHINE         INPUT             CLASS         INIT       COMPANY    FULLNAME                                                                                 FLAGS
-CONS(1997, wtv2lc2,       0,      0, webtv2_lc2,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Plus | Sony INT-W200 / Philips MAT972 / Mitsubishi WB-2000 / Samsung SIS-100", MACHINE_UNOFFICIAL)
-// Can add child machines here if you want to split out wtv2lc2
-CONS(1997, wtv2jpp,       0,      0, webtv2_jpp,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Plus | Sony INT-WJ300 / Panasonic TU-WE100",                             MACHINE_UNOFFICIAL)
-// Can add child machines here if you want to split out wtv2jpp
-CONS(1997, wtv2jpc,       0,      0, webtv2_jpc,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Classic | Sony INT-WJ200 / Fujitsu F993000",                             MACHINE_UNOFFICIAL)
-// Can add child machines here if you want to split out wtv2jpc
-CONS(1998, wtv2drb,       0,      0, webtv2_derby,   0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Derby | Sony INT-W200 'CND'",                                                  MACHINE_UNOFFICIAL)
-CONS(1998, wtv2wld,       0,      0, webtv2_wld,     0,                webtv2_state, base_init, "Philips", "WebTV 2: Philips WLD100 Italian Prototype",                                             MACHINE_UNOFFICIAL)
-CONS(1999, wtv2npl,       0,      0, webtv2_newplus, flashdisk_defcfg, webtv2_state, base_init, "WebTV",   "WebTV 2: New Plus | Sony INT-W250 / Philips MAT976 / RCA RW2110",                       MACHINE_UNOFFICIAL)
-// Can add child machines here if you want to split out wtv2npl
-CONS(1999, wtv2ncl,       0,      0, webtv2_newclsc, flashdisk_nndcfg, webtv2_state, base_init, "WebTV",   "WebTV 2: BPS | Sony INT-W150 / Philips MAT965 / RCA RW2100",                            MACHINE_UNOFFICIAL)
-// Can add child machines here if you want to split out wtv2ncl
-CONS(1999, wtv2esr,       0,      0, webtv2_estar,   0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Echostar | DishPlayer 7100 / DishPlayer 7200",                                 MACHINE_UNOFFICIAL)
-// Can add child machines here if you want to split out wtv2esr
-CONS(2000, wtv2utv,       0,      0, webtv2_utv,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV | Sony SAT-W60 / RCA DWD490RE / RCA DWD495RG",                      MACHINE_UNOFFICIAL)
-CONS(2000, wtv2hwd,       0,      0, webtv2_hwd,   0,                  webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV Hollywood PVR Box",                                                 MACHINE_UNOFFICIAL)
-CONS(2002, wtv2uvd,       0,      0, webtv2_utvdev1, 0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV 2002 Prototype Box",                                                MACHINE_UNOFFICIAL)
-// Can add child machines here if you want to split out wtv2utv
+CONS(1997, wtv2lc2,       0,      0, webtv2_lc2,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Plus | Sony INT-W200 / Philips MAT972 / Mitsubishi WB-2000 / Samsung SIS-100", 0)
+CONS(1997, wtv2jpp,       0,      0, webtv2_jpp,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Plus | Sony INT-WJ300 / Panasonic TU-WE100",                             0)
+CONS(1997, wtv2jpc,       0,      0, webtv2_jpc,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Japan Classic | Sony INT-WJ200 / Fujitsu F993000",                             0)
+CONS(1998, wtv2drb,       0,      0, webtv2_derby,   0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Derby | Plus retail models with sneaky changes",                               0)
+CONS(1998, wtv2wld,       0,      0, webtv2_wld,     0,                webtv2_state, base_init, "Philips", "WebTV 2: Philips WLD100 Italian Prototype",                                             0)
+CONS(1999, wtv2npl,       0,      0, webtv2_newplus, flashdisk_defcfg, webtv2_state, base_init, "WebTV",   "WebTV 2: New Plus | Sony INT-W250 / Philips MAT976 / RCA RW2110",                       0)
+CONS(1999, wtv2ncl,       0,      0, webtv2_newclsc, flashdisk_nndcfg, webtv2_state, base_init, "WebTV",   "WebTV 2: BPS | Sony INT-W150 / Philips MAT965 / RCA RW2100",                            0)
+CONS(1999, wtv2esr,       0,      0, webtv2_estar,   0,                webtv2_state, base_init, "WebTV",   "WebTV 2: Echostar | DishPlayer 7100 / DishPlayer 7200",                                 0)
+CONS(2000, wtv2utv,       0,      0, webtv2_utv,     0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV | Sony SAT-W60 / RCA DWD490RE / RCA DWD495RG",                      0)
+CONS(2000, wtv2hwd,       0,      0, webtv2_hwd,   0,                  webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV Hollywood PVR Box",                                                 0)
+CONS(2002, wtv2uvd,       0,      0, webtv2_utvdev1, 0,                webtv2_state, base_init, "WebTV",   "WebTV 2: UltimateTV 2002 Prototype Box",                                                0)
