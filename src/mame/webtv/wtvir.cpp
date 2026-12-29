@@ -856,12 +856,14 @@ void wtvir_sejin_device::device_start()
 
 	save_item(NAME(m_device_id));
 	save_item(NAME(m_port_state));
+	save_item(NAME(m_make_repeat_time));
 
 	m_device_id = 0x01;
 
 	m_fifo_data_bit_count = wtvir_sejin_device::SEJIN_DATA_BIT_COUNT;
 
 	std::fill(std::begin(m_port_state), std::end(m_port_state), 0);
+	std::fill(std::begin(m_make_repeat_time), std::end(m_make_repeat_time), attotime::zero);
 }
 
 void wtvir_sejin_device::device_reset()
@@ -924,7 +926,9 @@ bool wtvir_sejin_device::enqueue_button(uint8_t scancode, bool is_break, uint32_
 
 void wtvir_sejin_device::poll_buttons()
 {
-	if (queued_button_count() < wtvir_device_base::MAX_QUEUED_BUTTONS)
+	const uint32_t queued_count = queued_button_count();
+
+	if (queued_count < wtvir_device_base::MAX_QUEUED_BUTTONS)
 	{
 		for (uint8_t port_idx = 0x0; port_idx < (wtvir_sejin_device::SEJIN_SCANCODE_COUNT >> 4); port_idx++)
 		{
@@ -945,11 +949,37 @@ void wtvir_sejin_device::poll_buttons()
 						bool is_break = ((prev_state & key_bitmask) != 0x0);
 
 						enqueue_button(scancode, is_break, wtvir_sejin_device::SEJIN_DEFAULT_IR_DATA);
+
+						uint32_t repeat_after_ms = wtvir_sejin_device::SEJIN_MAKE_REPEAT_MS;
+						m_make_repeat_time[scancode] = machine().time() + attotime::from_msec(repeat_after_ms);
 					}
 				}
 			}
 
 			m_port_state[port_idx] = curr_state;
+		}
+	}
+
+	// Only repeat buttons if there's nothing in the queue to not crowd out real button presses
+	if (queued_count == 0)
+		repeat_held_buttons();
+}
+
+void wtvir_sejin_device::repeat_held_buttons()
+{
+	attotime now = machine().time();
+
+	for (uint32_t scancode = 0x0; scancode < wtvir_sejin_device::SEJIN_SCANCODE_COUNT; scancode++)
+	{
+		bool is_held = ((m_port_state[scancode >> 4] & (0x1 << (scancode & 0xf))) != 0x0);
+
+		if (is_held && now >= m_make_repeat_time[scancode])
+		{
+			enqueue_button(scancode, false, wtvir_sejin_device::SEJIN_DEFAULT_IR_DATA);
+
+			m_make_repeat_time[scancode] = now + attotime::from_msec(wtvir_sejin_device::SEJIN_MAKE_REPEAT_MS);
+
+			break;
 		}
 	}
 }

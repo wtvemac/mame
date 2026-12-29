@@ -357,6 +357,7 @@ public:
 	static constexpr uint32_t SEJIN_SCANCODE_COUNT    =  128;
 	static constexpr uint32_t SEJIN_DEFAULT_IR_DATA   =  0x200508;
 	static constexpr uint32_t SEJIN_DATA_BIT_COUNT    =  22;
+	static constexpr uint32_t SEJIN_MAKE_REPEAT_MS    =  1000;
 
 	wtvir_sejin_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0, bool lirc_in_enabled = true);
 
@@ -367,6 +368,7 @@ private:
 	uint8_t calculate_odd_parity(uint32_t data, uint8_t bit_start, uint8_t bit_end);
 
 	void poll_buttons() override;
+	void repeat_held_buttons();
 
 	uint32_t readport(int port);
 
@@ -374,6 +376,7 @@ private:
 
 	optional_ioport_array<8> m_ioport;
 	uint32_t m_port_state[SEJIN_SCANCODE_COUNT >> 4];
+	attotime m_make_repeat_time[SEJIN_SCANCODE_COUNT];
 
 protected:
 
