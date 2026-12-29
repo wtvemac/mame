@@ -115,6 +115,8 @@ constexpr uint32_t GFX_WB_SIZE_MASK = 0x000003ff; // WBDLSIZE, WBSTRIDE and ACTI
 constexpr uint16_t GFX_TERMINATION_LINE     = 0x1ff;
 constexpr uint32_t GFX_MAX_YMAPS            = 4096;
 constexpr uint32_t GFX_MAX_CELS             = 4096;
+constexpr uint32_t GFX_MAX_MASTER_PASSES    = 16;      // Max amount of master base changes in one gfxunit_draw_cels
+constexpr int32_t  GFX_YMAP_HEIGHT0_LINES   = 512;     // a yMap entry with height 0 covers 512 lines
 constexpr uint8_t  GFX_CODEBOOK_SIZE        = 16;      // internal VQ4 codebook, loaded by a LOADDATA_TYPE_CODEBOOK cel
 constexpr uint16_t GFX_VQ422_CODEBOOK_WORDS = 256 * 2; // VQ8_422 256 vectors, each two 4:2:2 words (a 2x2 texel block)
 
@@ -204,6 +206,7 @@ typedef struct gfx_ymap // 32 bits / 4 bytes
 	uint32_t index;
 
 	uint16_t             line_cnt()   const {                       return ((data[0x0] >> 0x17) & 0x0001ff); } //  9 bits
+	int32_t              line_span()  const { return (line_cnt() == 0) ? GFX_YMAP_HEIGHT0_LINES : line_cnt(); } // line_cnt() but handles the case when line_cnt()==0
 	int16_t              line_top()   const {                       return SIGNED10(data[0x0] >> 0x0d);      } // 10 bits
 	bool                 disabled()   const {                       return ((data[0x0] >> 0x0c) & 0x000001); } //  1 bit
 	gfx_celrecord_size_t cel_size()   const {     return gfx_celrecord_size[(data[0x0] >> 0x0a) & 0x000003]; } //  2 bits
@@ -401,7 +404,7 @@ typedef struct gfx_cel // 384 bits / 48 bytes
 		u = c.ustart + (y_offset * c.durow_adjust);
 		v = c.vstart + (y_offset * c.dvrow_adjust);
 	}
-	inline void advance_y_by(uint8_t amount)
+	inline void advance_y_by(int32_t amount)
 	{
 		y_offset += amount;
 
@@ -706,6 +709,13 @@ private:
 	bool m_video_debug_capture = false;
 	unsigned m_video_debug_cels = 0;
 
+	int32_t m_gfx_clip_top = 0;
+	int32_t m_gfx_clip_bottom = 0;
+	bool m_gfx_split = false;              // the Cel enumeration saw a (yMap or Cel) master load
+	int32_t m_gfx_split_line = 0;          // first MAME bitmap row drawn with the new (yMap or Cel) master base address
+	uint32_t m_gfx_split_ymap_master = 0;  // the master base address from m_gfx_split_line on
+	uint32_t m_gfx_split_cels_master = 0;
+
 	void vblank_irq(int state);
 	void set_video_irq(uint32_t mask, uint32_t sub_mask, int state);
 
@@ -741,9 +751,12 @@ private:
 	void cache_blank_rgb32();
 	void blank_fill(uint32_t **dest, uint32_t count, bool update_cursor = false);
 
+	inline int32_t gfxunit_block_top(const gfx_ymap_t *ymap) const;
 	inline void gfxunit_draw_cel(gfx_ymap_t *ymap, gfx_cel_t *cel, bitmap_rgb32 &bitmap);
-	inline void gfxunit_exec_cel_loaddata(gfx_cel_t *cel);
+	inline void gfxunit_exec_cel_loaddata(gfx_ymap_t *ymap, gfx_cel_t *cel);
+	inline void gfxunit_load_base_master(gfx_ymap_t *ymap, gfx_loaddata_type_t base_type, uint32_t base_addr);
 	inline void gfxunit_draw_cels(bitmap_rgb32 &bitmap);
+	inline bool gfxunit_enumerate_cels(bitmap_rgb32 &bitmap);
 
 	uint32_t gfxunit_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
 	uint32_t vidunit_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);

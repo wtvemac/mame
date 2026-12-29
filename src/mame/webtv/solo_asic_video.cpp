@@ -2056,18 +2056,24 @@ inline void solo_asic_video_device::blank_fill(uint32_t **dest, uint32_t count, 
 		*dest = *dest + count;
 }
 
+// returns MAME's bitmap row from a yMap entry's first line (topLine counts from the picture's center)
+inline int32_t solo_asic_video_device::gfxunit_block_top(const gfx_ymap_t *ymap) const
+{
+	return (int32_t)m_pot_draw_vstart + ((int32_t)m_pot_draw_vsize / 2) + ymap->line_top() + m_gfx_wb_yshift;
+}
+
 inline void solo_asic_video_device::gfxunit_draw_cel(gfx_ymap_t *ymap, gfx_cel_t *cel, bitmap_rgb32 &bitmap)
 {
 	cel->texdata_start();
 
-	int32_t block_top = (int32_t)m_pot_draw_vstart + (((int32_t)m_pot_draw_vsize / 2) + ymap->line_top()) + m_gfx_wb_yshift;
+	const int32_t block_top = solo_asic_video_device::gfxunit_block_top(ymap);
 	int32_t y_top    = block_top + cel->top_offset();
-	int32_t y_bottom = std::min((int32_t)(m_pot_draw_vstart + m_pot_draw_vsize), block_top + ((int32_t)ymap->line_cnt() - cel->bottom_offset()));
+	int32_t y_bottom = std::min(m_gfx_clip_bottom, block_top + (ymap->line_span() - cel->bottom_offset()));
 
-	if (y_top < (int32_t)m_pot_draw_vstart)
+	if (y_top < m_gfx_clip_top)
 	{
-		cel->advance_y_by((int32_t)m_pot_draw_vstart - y_top);
-		y_top = (int32_t)m_pot_draw_vstart;
+		cel->advance_y_by(m_gfx_clip_top - y_top);
+		y_top = m_gfx_clip_top;
 	}
 
 	// Hack to force YDKJ to not draw the last line (the line is broken)
@@ -2105,11 +2111,11 @@ inline void solo_asic_video_device::gfxunit_draw_cel(gfx_ymap_t *ymap, gfx_cel_t
 	}
 }
 
-inline void solo_asic_video_device::gfxunit_exec_cel_loaddata(gfx_cel_t *cel)
+inline void solo_asic_video_device::gfxunit_exec_cel_loaddata(gfx_ymap_t *ymap, gfx_cel_t *cel)
 {
 	switch (cel->loaddata_type())
 	{
-		case LOADDATA_TYPE_CODEBOOK:
+		case gfx_loaddata_type_t::LOADDATA_TYPE_CODEBOOK:
 		{
 			const uint32_t base = cel->texdata_base();
 
@@ -2121,24 +2127,25 @@ inline void solo_asic_video_device::gfxunit_exec_cel_loaddata(gfx_cel_t *cel)
 			break;
 		}
 
-		case LOADDATA_TYPE_INIT_COLOR:
+		case gfx_loaddata_type_t::LOADDATA_TYPE_INIT_COLOR:
 			m_gfx_initcolor = cel->texdata_base();
+			break;
+
+		case gfx_loaddata_type_t::LOADDATA_TYPE_YMAP_BASE_MASTER:
+		case gfx_loaddata_type_t::LOADDATA_TYPE_CELS_BASE_MASTER:
+			solo_asic_video_device::gfxunit_load_base_master(
+				ymap,
+				cel->loaddata_type(),
+				(cel->texdata_base() << 2) & (~0xfc000003)
+			);
 			break;
 
 		case gfx_loaddata_type_t::LOADDATA_TYPE_YMAP_BASE:
 			m_gfx_ymap_base = (cel->texdata_base() << 2) & (~0xfc000003);
 			break;
 
-		case gfx_loaddata_type_t::LOADDATA_TYPE_YMAP_BASE_MASTER:
-			m_gfx_ymap_base = m_gfx_ymap_base_master;
-			break;
-
 		case gfx_loaddata_type_t::LOADDATA_TYPE_CELS_BASE:
 			m_gfx_cels_base = (cel->texdata_base() << 2) & (~0xfc000003);
-			break;
-
-		case gfx_loaddata_type_t::LOADDATA_TYPE_CELS_BASE_MASTER:
-			m_gfx_cels_base = m_gfx_cels_base_master;
 			break;
 
 		default:
@@ -2146,10 +2153,75 @@ inline void solo_asic_video_device::gfxunit_exec_cel_loaddata(gfx_cel_t *cel)
 	}
 }
 
+inline void solo_asic_video_device::gfxunit_load_base_master(gfx_ymap_t *ymap, gfx_loaddata_type_t base_type, uint32_t base_addr)
+{
+	const int32_t block_top = solo_asic_video_device::gfxunit_block_top(ymap);
+	const int32_t first_line = std::max(block_top, m_gfx_clip_top);
+
+	if (first_line < std::min(block_top + ymap->line_span(), m_gfx_clip_bottom))
+	{
+		// To match the box it's about +2 MAME bitmap lines after this (next HSYNC) where the master base is copied to the current base.
+		const int32_t line = first_line + 2;
+
+		if (!m_gfx_split || line <= m_gfx_split_line)
+		{
+			const bool same_line = m_gfx_split && line == m_gfx_split_line;
+
+			uint32_t new_ymap_master = same_line ? m_gfx_split_ymap_master : m_gfx_ymap_base_master;
+			uint32_t new_cels_master = same_line ? m_gfx_split_cels_master : m_gfx_cels_base_master;
+
+			if (base_type == LOADDATA_TYPE_YMAP_BASE_MASTER)
+				new_ymap_master = base_addr;
+			else
+				new_cels_master = base_addr;
+
+			if (same_line || new_ymap_master != m_gfx_ymap_base_master || new_cels_master != m_gfx_cels_base_master)
+			{
+				m_gfx_split = true;
+				m_gfx_split_line = line;
+				m_gfx_split_ymap_master = new_ymap_master;
+				m_gfx_split_cels_master = new_cels_master;
+			}
+		}
+	}
+}
+
 inline void solo_asic_video_device::gfxunit_draw_cels(bitmap_rgb32 &bitmap)
+{
+	m_gfx_clip_top = (int32_t)m_pot_draw_vstart;
+	m_gfx_clip_bottom = std::min((int32_t)(m_pot_draw_vstart + m_pot_draw_vsize), (int32_t)bitmap.height());
+
+	for (uint32_t pass_idx = 0; pass_idx < GFX_MAX_MASTER_PASSES; pass_idx++)
+	{
+		if (!solo_asic_video_device::gfxunit_enumerate_cels(bitmap))
+			break; // Cel enumeration never came back with a changed master base
+
+		m_gfx_ymap_base_master = m_gfx_split_ymap_master;
+		m_gfx_cels_base_master = m_gfx_split_cels_master;
+
+		if (m_gfx_split_line >= m_gfx_clip_bottom)
+			break; // No need to process this since the master load happened below the picture
+
+		// Redraw the rows from the split down with the new masters.
+		const uint32_t init_color = solo_asic_video_device::gfx_init_color();
+		const int32_t x0 = std::min((int32_t)m_pot_draw_hstart, (int32_t)bitmap.width());
+		const int32_t x1 = std::min((int32_t)(m_pot_draw_hstart + m_pot_draw_hsize), (int32_t)bitmap.width());
+
+		for (int32_t y = m_gfx_split_line; y < m_gfx_clip_bottom; y++)
+			std::fill_n(&bitmap.pix(y) + x0, x1 - x0, init_color);
+
+		m_gfx_clip_top = m_gfx_split_line;
+	}
+
+	m_gfx_clip_top = (int32_t)m_pot_draw_vstart;
+	m_gfx_clip_bottom = (int32_t)(m_pot_draw_vstart + m_pot_draw_vsize);
+}
+
+inline bool solo_asic_video_device::gfxunit_enumerate_cels(bitmap_rgb32 &bitmap)
 {
 	m_gfx_ymap_base = m_gfx_ymap_base_master;
 	m_gfx_cels_base = m_gfx_cels_base_master;
+	m_gfx_split = false;
 
 	uint32_t ymccnt = 0;
 	for (uint32_t ymidx = 0; ymidx < GFX_MAX_YMAPS; ymidx++)
@@ -2295,7 +2367,7 @@ inline void solo_asic_video_device::gfxunit_draw_cels(bitmap_rgb32 &bitmap)
 
 				
 				if (cel.texdata_type() == gfx_texdata_type_t::TEXDATA_TYPE_LOADDATA)
-					solo_asic_video_device::gfxunit_exec_cel_loaddata(&cel);
+					solo_asic_video_device::gfxunit_exec_cel_loaddata(&ymap, &cel);
 				else
 					solo_asic_video_device::gfxunit_draw_cel(&ymap, &cel, bitmap);
 
@@ -2306,6 +2378,8 @@ inline void solo_asic_video_device::gfxunit_draw_cels(bitmap_rgb32 &bitmap)
 			}
 		}
 	}
+
+	return m_gfx_split;
 }
 
 bool solo_asic_video_device::gfxunit_writeback_enabled() const
