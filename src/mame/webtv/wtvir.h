@@ -45,7 +45,7 @@ public:
 	typedef struct
 	{
 		uint8_t scancode;
-		bool is_make;
+		bool is_break;
 		uint8_t trans_bit_index;
 		uint32_t ir_data;
 	} ir_button_state_t;
@@ -71,6 +71,10 @@ public:
 		bool get_key_is_make() const
 		{
 			return ((data[0] & 0x40) == 0x00);
+		}
+		bool get_key_is_break() const
+		{
+			return ((data[0] & 0x40) != 0x00);
 		}
 		uint8_t get_keyboard_id() const
 		{
@@ -128,7 +132,7 @@ public:
 	uint32_t data_r(offs_t offset);
 	void data_w(offs_t offset, uint32_t data);
 
-	virtual bool enqueue_button(uint8_t scancode, bool is_make, uint32_t ir_data);
+	virtual bool enqueue_button(uint8_t scancode, bool is_break, uint32_t ir_data);
 	virtual uint8_t queued_button_count();
 	virtual ir_button_state_t* current_button();
 	virtual ir_button_state_t* dequeue_button();
@@ -356,7 +360,7 @@ public:
 
 	wtvir_sejin_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0, bool lirc_in_enabled = true);
 
-	bool enqueue_button(uint8_t scancode, bool is_make, uint32_t ir_data) override;
+	bool enqueue_button(uint8_t scancode, bool is_break, uint32_t ir_data) override;
 
 private:
 

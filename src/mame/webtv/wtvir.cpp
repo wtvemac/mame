@@ -228,13 +228,13 @@ uint32_t wtvir_device_base::build_solo_ir_in_data(uint8_t fifo_cnt, bool bit_val
 	return data;
 }
 
-bool wtvir_device_base::enqueue_button(uint8_t scancode, bool is_make, uint32_t ir_data)
+bool wtvir_device_base::enqueue_button(uint8_t scancode, bool is_break, uint32_t ir_data)
 {
 	if (queued_button_count() < MAX_QUEUED_BUTTONS && ((m_queued_button_head + 1) != m_queued_button_tail))
 	{
 		m_queued_buttons[m_queued_button_head] = {
 			.scancode = scancode,
-			.is_make = is_make,
+			.is_break = is_break,
 			.trans_bit_index = 0x0,
 			.ir_data = ir_data
 		};
@@ -900,7 +900,7 @@ uint8_t wtvir_sejin_device::calculate_odd_parity(uint32_t data, uint8_t bit_star
 	return parity_bit;
 }
 
-bool wtvir_sejin_device::enqueue_button(uint8_t scancode, bool is_make, uint32_t ir_data)
+bool wtvir_sejin_device::enqueue_button(uint8_t scancode, bool is_break, uint32_t ir_data)
 {
 	//
 	//  Sejin IR keyboard data bits:
@@ -914,12 +914,12 @@ bool wtvir_sejin_device::enqueue_button(uint8_t scancode, bool is_make, uint32_t
 	//
 	ir_data |= ((m_device_id & 0x03) <<  5);
 	ir_data |= ((scancode    & 0x7f) << 12);
-	ir_data |= ((is_make     & 0x01) <<  7);
+	ir_data |= ((is_break    & 0x01) <<  7);
 
 	ir_data |= ((calculate_odd_parity(ir_data,  0, 11) & 0x1) <<  9);
 	ir_data |= ((calculate_odd_parity(ir_data, 11, 11) & 0x1) << 20);
 
-	return wtvir_device_base::enqueue_button(scancode, is_make, ir_data);
+	return wtvir_device_base::enqueue_button(scancode, is_break, ir_data);
 }
 
 void wtvir_sejin_device::poll_buttons()
@@ -942,9 +942,9 @@ void wtvir_sejin_device::poll_buttons()
 					if (state_diff & key_bitmask)
 					{
 						uint8_t scancode = ((port_idx << 4) | key_idx);
-						bool is_make = ((prev_state & key_bitmask) != 0x0);
+						bool is_break = ((prev_state & key_bitmask) != 0x0);
 
-						enqueue_button(scancode, is_make, wtvir_sejin_device::SEJIN_DEFAULT_IR_DATA);
+						enqueue_button(scancode, is_break, wtvir_sejin_device::SEJIN_DEFAULT_IR_DATA);
 					}
 				}
 			}
