@@ -2955,6 +2955,15 @@ std::unique_ptr<util::disasm_interface> i386_device::create_disassembler()
 void i386_device::opcode_cpuid()
 {
 	LOGMASKED(LOG_MSR, "CPUID called with unsupported EAX=%08x at %08x!\n", REG32(EAX), m_core->eip);
+
+	if (REG32(EAX) > uint32_t(m_cpuid_max_input_value_eax))
+	{
+		REG32(EAX) = 0;
+		REG32(EBX) = 0;
+		REG32(ECX) = 0;
+		REG32(EDX) = 0;
+		CYCLES(CYCLES_CPUID);
+	}
 }
 
 uint64_t i386_device::opcode_rdmsr(bool &valid_msr)
