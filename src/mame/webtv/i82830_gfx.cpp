@@ -53,7 +53,7 @@ void i82830_graphics_device::device_reset()
 void i82830_graphics_device::device_add_mconfig(machine_config &config)
 {
 	screen_device &screen(SCREEN(config, "screen"));
-	screen.set_raw(XTAL(18'432'000), 640, 0, 640, 480, 0, 480);
+	screen.set_raw(XTAL(18'432'000), i82830_graphics_device::DEFAULT_SCREEN_WIDTH, 0, i82830_graphics_device::DEFAULT_SCREEN_WIDTH, i82830_graphics_device::DEFAULT_SCREEN_HEIGHT, 0, i82830_graphics_device::DEFAULT_SCREEN_HEIGHT);
 	screen.screen_vblank().set(FUNC(i82830_graphics_device::vblank_irq));
 	screen.set_screen_update(FUNC(i82830_graphics_device::screen_update));
 
@@ -821,8 +821,8 @@ uint32_t i82830_graphics_device::screen_update(screen_device &screen, bitmap_rgb
 	else
 	{
 		uint32_t base = 0x00000000;
-		uint32_t screen_height = 480;
-		uint32_t screen_width = 640;
+		uint32_t screen_height = i82830_graphics_device::DEFAULT_SCREEN_HEIGHT;
+		uint32_t screen_width = i82830_graphics_device::DEFAULT_SCREEN_WIDTH;
 		uint32_t stride = 0x400;
 
 		uint32_t virtual_addr = base;
@@ -880,6 +880,27 @@ uint32_t i82830_graphics_device::screen_update(screen_device &screen, bitmap_rgb
 		//return m_svga->screen_update(screen, bitmap, cliprect);
 		return 0;
 	}
+}
+
+bool i82830_graphics_device::screen_to_frame(int32_t screen_x, int32_t screen_y, int32_t &frame_x, int32_t &frame_y, const rectangle &guest_viewport) const
+{
+	// Maps a screen pixel to the pixel of the active area. false if outside the active area.
+
+	if (!(m_mm_block[i82830_graphics_device::MM_DISPLAY_PACNTR] & i82830_graphics_device::GFX_DSPCNTR_ENABLE))
+		return false;
+	else if (screen_x < 0 || screen_x >= int32_t(i82830_graphics_device::DEFAULT_SCREEN_WIDTH) || screen_y < 0 || screen_y >= int32_t(i82830_graphics_device::DEFAULT_SCREEN_HEIGHT))
+		return false;
+
+	frame_x = screen_x;
+	frame_y = screen_y;
+
+	if (!guest_viewport.empty())
+	{
+		frame_x -= (int32_t(i82830_graphics_device::DEFAULT_SCREEN_WIDTH) - guest_viewport.width()) / 2 + guest_viewport.left();
+		frame_y -= (int32_t(i82830_graphics_device::DEFAULT_SCREEN_HEIGHT) - guest_viewport.height()) / 2 + guest_viewport.top();
+	}
+
+	return true;
 }
 
 void i82830_graphics_device::set_connected_pirq(uint8_t legacy_interrupt_pin, uint8_t pirq_pin)

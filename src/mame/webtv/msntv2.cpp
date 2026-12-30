@@ -4,6 +4,7 @@
 // Description here
 
 #include "emu.h"
+#include "emuopts.h"
 #include "cpu/i386/i386.h"
 #include "machine/pci.h"
 #include "i82830_host.h"
@@ -19,6 +20,7 @@
 #include "msntv2_fpanel.h"
 #include "stac9767.h"
 #include "bus/rs232/null_modem.h"
+#include "wtvpointer.h"
 
 #include "webtv.lh"
 #include "main.h"
@@ -63,7 +65,8 @@ public:
 		m_audio(*this, "pci:1f.5"),
 		m_softmodem(*this, "pci:1f.6"),
 		// Other board devices
-		m_cx25873(*this, "encoder")
+		m_cx25873(*this, "encoder"),
+		m_pointer(*this, "pointer")
 	{ }
 
 	void msntv2(machine_config &config);
@@ -92,6 +95,7 @@ private:
 	required_device<i82801_ac97_device> m_audio;
 	required_device<i82801_mc97_device> m_softmodem;
 	required_device<cx25873_encoder_device> m_cx25873;
+	optional_device<wtvpointer_device> m_pointer;
 
 	uint8_t m_pport[8];
 	uint32_t m_gfx_enc_iic;
@@ -133,6 +137,8 @@ private:
 	void smbus_status(int status);
 	uint8_t runtime_r(offs_t offset);
 	void runtime_w(offs_t offset, uint8_t data);
+
+	void setup_fartapi(machine_config &config);
 
 };
 
@@ -612,6 +618,18 @@ void msntv2_state::ide_pirq(offs_t offset, uint8_t state)
 	m_south_lpc_bridge->pirq_w(offset, state);
 }
 
+void msntv2_state::setup_fartapi(machine_config &config)
+{
+	if (config.options().wtvpointer())
+	{
+		WTVPOINTER(config, m_pointer);
+		m_pointer->set_hostcpu(m_maincpu);
+		m_pointer->set_screen("pci:02.0:screen");
+		m_pointer->set_screen_to_frame(":pci:02.0", FUNC(i82830_graphics_device::screen_to_frame));
+	}
+}
+
+
 void msntv2_state::msntv2(machine_config &config)
 {
 	config.set_default_layout(layout_webtv);
@@ -709,6 +727,8 @@ void msntv2_state::msntv2(machine_config &config)
 		// This is available because the ICH4 supports it but no softmodem codec is hooked up.
 		I82801_MC97(config, m_softmodem, 0); // Southbridge's AC'97 2.7 softmodem.
 			m_softmodem->set_connected_pirq(i82801_lpc_device::INT_PIN_B, i82801_lpc_device::PIRQ_SELECT_B);
+
+	msntv2_state::setup_fartapi(config);
 }
 
 

@@ -18,6 +18,9 @@ class i82830_graphics_device : public agp_device
 
 public:
 
+	static constexpr uint32_t DEFAULT_SCREEN_WIDTH  = 640;
+	static constexpr uint32_t DEFAULT_SCREEN_HEIGHT = 480;
+
 	static constexpr uint32_t GFX_GMADR_128MEM_BASE_MASK = 0xf8000000;
 	static constexpr uint32_t GFX_GMADR_64MEM_BASE_MASK  = 0xfc000000;
 	static constexpr uint32_t GFX_MMADR_MEM_BASE_MASK    = 0xfff80000;
@@ -318,6 +321,8 @@ public:
 	template <typename T> void set_mcu_tag(T &&tag) { m_mcu.set_tag(std::forward<T>(tag)); }
 
 	auto pirq_callback() { return m_pirq_w_cb.bind(); }
+
+	bool screen_to_frame(int32_t screen_x, int32_t screen_y, int32_t &frame_x, int32_t &frame_y, const rectangle &guest_viewport) const;
 
 	void set_connected_pirq(uint8_t legacy_interrupt_pin, uint8_t pirq_pin);
 
