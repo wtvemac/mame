@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include "cpu/mips/mips3.h"
 #include "dinetwork.h"
 
 #include "wtvnet_link.h"
@@ -77,7 +76,7 @@ private:
 	static constexpr uint32_t POLL_PERIOD = 20;     // ms
 	static constexpr uint64_t GUEST_TIMEOUT = 5000; // ms without a guest heartbeat
 
-	required_device<mips3_device> m_hostcpu;
+	required_device<cpu_device> m_hostcpu;
 
 	emu_timer *m_timer = nullptr;
 	ethernet_link m_link;

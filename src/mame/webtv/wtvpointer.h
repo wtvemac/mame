@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include "cpu/mips/mips3.h"
 #include "screen.h"
 
 #include <chrono>
@@ -91,7 +90,7 @@ private:
 		CMD_OPTIONS       = 7
 	};
 
-	required_device<mips3_device> m_hostcpu;
+	required_device<cpu_device> m_hostcpu;
 	required_device<screen_device> m_screen;
 	device_delegate<bool (int32_t, int32_t, int32_t &, int32_t &, const rectangle &)> m_screen_to_frame;
 
