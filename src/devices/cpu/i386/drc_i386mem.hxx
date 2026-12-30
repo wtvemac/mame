@@ -2145,7 +2145,7 @@ inline bool i386_device::drc_gen_cmovcc(compiler_state &ctx, uint8_t cc)
 
 	const uml::parameter &loaded_value = I0;
 	const uml::parameter &cond_result  = I0;
-	const uml::parameter &staged_value = I2;
+	const uml::parameter &staged_value = I6;
 
 	uint8_t modrm = drc_get_modrm(ctx);
 
@@ -2172,7 +2172,7 @@ inline bool i386_device::drc_gen_cmovcc16(compiler_state &ctx, uint8_t cc)
 
 	const uml::parameter &loaded_value = I0;
 	const uml::parameter &cond_result  = I0;
-	const uml::parameter &staged_value = I2;
+	const uml::parameter &staged_value = I6;
 
 	uint8_t modrm = drc_get_modrm(ctx);
 
