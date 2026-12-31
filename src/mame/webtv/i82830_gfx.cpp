@@ -692,15 +692,6 @@ void i82830_graphics_device::mm_block_w(offs_t offset, uint32_t data, uint32_t m
 			i82830_graphics_device::pins_execute_next();
 			break;
 
-		case i82830_graphics_device::MM_DPLLA_CTRL:
-			//if(false&&data == 0xd0842000)
-			//	machine().debug_break();
-
-			data &= 0xfffbffff;
-
-			m_mm_block[offset] = data;
-		break;
-
 		case i82830_graphics_device::MM_IOCNTL_GPIOA:
 		case i82830_graphics_device::MM_IOCNTL_GPIOB:
 		case i82830_graphics_device::MM_IOCNTL_GPIOC:
