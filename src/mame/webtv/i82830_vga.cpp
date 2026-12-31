@@ -32,7 +32,7 @@ void i82830_svga_device::set_default_values()
 	vga.crtc.sync_en = 1;
 	vga.gc.alpha_dis = 0;
 	vga.crtc.maximum_scan_line = 1;
-	vga.svga_intf.vram_size = 512*1024;
+	vga.svga_intf.vram_size = i82830_svga_device::VGA_VRAM_SIZE;
 	//
 }
 

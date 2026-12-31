@@ -46,6 +46,7 @@ void i82830_graphics_device::device_reset()
 	std::fill(std::begin(m_mm_block), std::end(m_mm_block), 0);
 
 	m_mm_block[i82830_graphics_device::MM_DISPLAY_PACNTR] = i82830_graphics_device::GFX_DSPCNTR_DEFAULT;
+	m_mm_block[i82830_graphics_device::MM_DISPLAY_VGACNTR] = i82830_graphics_device::GFX_VGACNTR_DISABLE;
 
 	i82830_graphics_device::pins_execute_stop();
 }
@@ -53,13 +54,13 @@ void i82830_graphics_device::device_reset()
 void i82830_graphics_device::device_add_mconfig(machine_config &config)
 {
 	screen_device &screen(SCREEN(config, "screen"));
-	screen.set_raw(XTAL(18'432'000), i82830_graphics_device::DEFAULT_SCREEN_WIDTH, 0, i82830_graphics_device::DEFAULT_SCREEN_WIDTH, i82830_graphics_device::DEFAULT_SCREEN_HEIGHT, 0, i82830_graphics_device::DEFAULT_SCREEN_HEIGHT);
+	screen.set_raw(XTAL(i82830_graphics_device::DEFAULT_SCREEN_PIXEL_CLOCK), i82830_graphics_device::DEFAULT_SCREEN_WIDTH, 0, i82830_graphics_device::DEFAULT_SCREEN_WIDTH, i82830_graphics_device::DEFAULT_SCREEN_HEIGHT, 0, i82830_graphics_device::DEFAULT_SCREEN_HEIGHT);
 	screen.screen_vblank().set(FUNC(i82830_graphics_device::vblank_irq));
 	screen.set_screen_update(FUNC(i82830_graphics_device::screen_update));
 
 	I82830_VGA(config, m_svga, 0);
 	m_svga->set_screen("screen");
-	m_svga->set_vram_size(i82830_svga_device::VGA_MEM_SIZE);
+	m_svga->set_vram_size(i82830_svga_device::VGA_VRAM_SIZE);
 }
 
 void i82830_graphics_device::map_extra(uint64_t memory_window_start, uint64_t memory_window_end, uint64_t memory_offset, address_space *memory_space,
@@ -667,10 +668,6 @@ uint32_t i82830_graphics_device::mm_block_r(offs_t offset)
 			data = 0x000003bf; // 0x1e0
 			break;
 
-		case i82830_graphics_device::MM_DISPLAY_PACNTR:
-			data = (m_mm_block[offset] & ~i82830_graphics_device::GFX_DSPCNTR_LINE_DOUBLE_MASK) | i82830_graphics_device::GFX_DSPCNTR_LINE_DOUBLE;
-			break;
-
 		default:
 		{
 			data = m_mm_block[offset];
@@ -681,7 +678,7 @@ uint32_t i82830_graphics_device::mm_block_r(offs_t offset)
 	return data;
 }
 
-void i82830_graphics_device::mm_block_w(offs_t offset, uint32_t data)
+void i82830_graphics_device::mm_block_w(offs_t offset, uint32_t data, uint32_t mem_mask)
 {
 	offset &= ((i82830_graphics_device::MM_SIZE / 4) - 1);
 
@@ -714,10 +711,31 @@ void i82830_graphics_device::mm_block_w(offs_t offset, uint32_t data)
 			i82830_graphics_device::set_irq(data, CLEAR_LINE);
 			break;
 
+		case i82830_graphics_device::MM_DISPLAY_PACNTR:
+			if((data & mem_mask & ~m_mm_block[offset]) & i82830_graphics_device::GFX_DSPCNTR_ENABLE)
+				// Reset screen size back to defaults just in case it was changed in VGA mode
+				i82830_graphics_device::reset_screen_size();
+
+			COMBINE_DATA(&m_mm_block[offset]);
+			break;
+
 		default:
-			m_mm_block[offset] = data;
+			COMBINE_DATA(&m_mm_block[offset]);
 			break;
 	}
+}
+
+void i82830_graphics_device::reset_screen_size()
+{
+	const rectangle visarea(0, i82830_graphics_device::DEFAULT_SCREEN_WIDTH - 1, 0, i82830_graphics_device::DEFAULT_SCREEN_HEIGHT - 1);
+
+	if(m_svga->screen().visible_area() != visarea)
+		m_svga->screen().configure(
+			i82830_graphics_device::DEFAULT_SCREEN_WIDTH,
+			i82830_graphics_device::DEFAULT_SCREEN_HEIGHT,
+			visarea,
+			attotime::from_ticks(i82830_graphics_device::DEFAULT_SCREEN_WIDTH * i82830_graphics_device::DEFAULT_SCREEN_HEIGHT, i82830_graphics_device::DEFAULT_SCREEN_PIXEL_CLOCK)
+		);
 }
 
 
@@ -812,12 +830,28 @@ uint32_t i82830_graphics_device::screen_update(screen_device &screen, bitmap_rgb
 {
 	auto profile = g_profiler.start(PROFILER_VIDEO);
 
-	if(!(m_mm_block[i82830_graphics_device::MM_DISPLAY_PACNTR] & i82830_graphics_device::GFX_DSPCNTR_ENABLE))
+	// We only support VGA and Intel graphics plane A.
+
+	// m_svga has the screen
+	if(!(m_mm_block[i82830_graphics_device::MM_DISPLAY_VGACNTR] & i82830_graphics_device::GFX_VGACNTR_DISABLE))
+	{
+		return m_svga->screen_update(screen, bitmap, cliprect);
+	}
+	// nothing supported has the screen
+	else if(!(m_mm_block[i82830_graphics_device::MM_DISPLAY_PACNTR] & i82830_graphics_device::GFX_DSPCNTR_ENABLE))
 	{
 		bitmap.fill(rgb_t::black(), cliprect);
 
 		return 0;
 	}
+	// Plane A now has the screen but when VGA had the screen it changed the screen size, blank the screen unil it resets back to the defaults
+	else if(bitmap.width() < i82830_graphics_device::DEFAULT_SCREEN_WIDTH || bitmap.height() < i82830_graphics_device::DEFAULT_SCREEN_HEIGHT)
+	{
+		bitmap.fill(rgb_t::black(), cliprect);
+
+		return 0;
+	}
+	// Plane A has the screen
 	else
 	{
 		uint32_t base = 0x00000000;
@@ -877,7 +911,6 @@ uint32_t i82830_graphics_device::screen_update(screen_device &screen, bitmap_rgb
 			virtual_addr += stride_overflow;
 		}
 
-		//return m_svga->screen_update(screen, bitmap, cliprect);
 		return 0;
 	}
 }

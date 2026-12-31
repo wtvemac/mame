@@ -19,7 +19,8 @@ public:
 	static constexpr uint32_t VGA_IO_BASE                = 0x03b0;
 	static constexpr uint32_t VGA_IO_SIZE                = 0x0030;
 	static constexpr uint32_t VGA_MEM_BASE               = 0xa0000;
-	static constexpr uint32_t VGA_MEM_SIZE               = 0x20000;
+	static constexpr uint32_t VGA_MEM_SIZE               = 128 * 1024; // The size of the window at VGA_MEM_BASE
+	static constexpr uint32_t VGA_VRAM_SIZE              = 512 * 1024; // The size of the memory behind it. The VGA core needs at least 4 64kB planes
 
 	// VGA and Extended VGA registers mapped into I/O space and GFX management map (0x00000h-0x01FFF)
 	// VGA: SMRAM Registers

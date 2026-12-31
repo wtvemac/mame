@@ -18,8 +18,9 @@ class i82830_graphics_device : public agp_device
 
 public:
 
-	static constexpr uint32_t DEFAULT_SCREEN_WIDTH  = 640;
-	static constexpr uint32_t DEFAULT_SCREEN_HEIGHT = 480;
+	static constexpr uint32_t DEFAULT_SCREEN_WIDTH       = 640;
+	static constexpr uint32_t DEFAULT_SCREEN_HEIGHT      = 480;
+	static constexpr uint32_t DEFAULT_SCREEN_PIXEL_CLOCK = 18'432'000;
 
 	static constexpr uint32_t GFX_GMADR_128MEM_BASE_MASK = 0xf8000000;
 	static constexpr uint32_t GFX_GMADR_64MEM_BASE_MASK  = 0xfc000000;
@@ -65,6 +66,8 @@ public:
 	static constexpr uint32_t GFX_OVR_STS_LINENO_MASK  = (i82830_graphics_device::GFX_OVR_STS_LINENO_MAX - 1) << i82830_graphics_device::GFX_OVR_STS_LINENO_SHIFT;
 
 	// Display plane control these come from Linux's i915 driver (i9xx_plane_regs.h)
+	static constexpr uint32_t GFX_VGACNTR_DISABLE               = 1 << 31;
+
 	static constexpr uint32_t GFX_DSPCNTR_ENABLE                = 1 << 31;
 	static constexpr uint32_t GFX_DSPCNTR_PIPE_GAMMA_ENABLE     = 1 << 30;
 	static constexpr uint32_t GFX_DSPCNTR_FORMAT_SHIFT          = 26;
@@ -242,6 +245,7 @@ public:
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN3          = 0x70184 >> 2; // Used on the MSNTV2
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN4          = 0x70188 >> 2; // Used on the MSNTV2; effected by if MM_TV_UNKNOWN1 "& 0x80100000 == 0x80100000"
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN5          = 0x7019c >> 2; // Used on the MSNTV2; needs "!= *MM_DISPLAY_UNKNOWN3"
+	static constexpr uint32_t MM_DISPLAY_VGACNTR           = 0x71400 >> 2;
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN6          = 0x71410 >> 2; // Used on the MSNTV2
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN7          = 0x71418 >> 2; // Used on the MSNTV2
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN8          = 0x71428 >> 2; // Used on the MSNTV2
@@ -421,7 +425,7 @@ private:
 	bool execute_3d_instruction(uint32_t instruction, ins_parser_state_t* parser_state);
 
 	uint32_t mm_block_r(offs_t offset);
-	void mm_block_w(offs_t offset, uint32_t data);
+	void mm_block_w(offs_t offset, uint32_t data, uint32_t mem_mask = ~0U);
 
 	uint32_t gmadr_r();
 	void gmadr_w(uint32_t data);
@@ -435,6 +439,7 @@ private:
 	uint32_t xxx32_r();
 	void xxx32_w(uint32_t data);
 
+	void reset_screen_size();
 	uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
 
 	void vblank_irq(int state);
