@@ -57,6 +57,8 @@ public:
 	static constexpr uint32_t GFX_DPLYSTAS_VBLANK_ASSRT        = 1 << 1;
 	static constexpr uint32_t GFX_DPLYSTAS_OVR_UPDATE_ASSRT    = 1 << 0;
 
+	static constexpr uint32_t GFX_PIXCONF_PIPE_EN              = 1 << 31;
+
 	static constexpr uint32_t GFX_OVR_IDLE             = 1 << 31;
 	static constexpr uint32_t GFX_OVR_O0_BUFFER1       = 1 << 20;
 	static constexpr uint32_t GFX_OVR_O0_FIELD1        = 1 << 19;
@@ -225,6 +227,7 @@ public:
 	static constexpr uint32_t MM_TV_LCDTV_C                = 0x60018 >> 2;
 	static constexpr uint32_t MM_TV_OVRACT                 = 0x6001c >> 2;
 	static constexpr uint32_t MM_TV_BCLRPAT                = 0x60020 >> 2;
+	static constexpr uint32_t MM_TV_PIPEB_VTOTAL           = 0x6100c >> 2;
 	static constexpr uint32_t MM_TV_UNKNOWN1               = 0x61100 >> 2;
 	static constexpr uint32_t MM_TV_UNKNOWN2               = 0x61120 >> 2;
 	static constexpr uint32_t MM_TV_UNKNOWN3               = 0x61140 >> 2;
@@ -245,6 +248,8 @@ public:
 	static constexpr uint32_t MM_DISPLAY_PABASE            = 0x70184 >> 2; // Used on the MSNTV2; aka display plane A base address
 	static constexpr uint32_t MM_DISPLAY_PASTRIDE          = 0x70188 >> 2; // Used on the MSNTV2; aka display plane A stride; effected by if MM_TV_UNKNOWN1 "& 0x80100000 == 0x80100000"
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN5          = 0x7019c >> 2; // Used on the MSNTV2; needs "!= *MM_DISPLAY_PABASE"
+	static constexpr uint32_t MM_DISPLAY_PIPEB_DISP_SL     = 0x71000 >> 2;
+	static constexpr uint32_t MM_DISPLAY_PIPEB_PIXCONF     = 0x71008 >> 2;
 	static constexpr uint32_t MM_DISPLAY_VGACNTR           = 0x71400 >> 2;
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN6          = 0x71410 >> 2; // Used on the MSNTV2
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN7          = 0x71418 >> 2; // Used on the MSNTV2
@@ -441,6 +446,8 @@ private:
 
 	void reset_screen_size();
 	uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
+
+	uint32_t scanline_r(uint32_t pixconf_index, uint32_t vtotal_index);
 
 	void vblank_irq(int state);
 	void set_irq(uint32_t mask, int state);

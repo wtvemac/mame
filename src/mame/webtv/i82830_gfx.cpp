@@ -660,6 +660,14 @@ uint32_t i82830_graphics_device::mm_block_r(offs_t offset)
 			data = m_gpio_r_cb(offset);
 			break;
 
+		case i82830_graphics_device::MM_DISPLAY_DISP_SL:
+			data = i82830_graphics_device::scanline_r(i82830_graphics_device::MM_DISPLAY_PIXCONF, i82830_graphics_device::MM_TV_VTOTAL);
+			break;
+
+		case i82830_graphics_device::MM_DISPLAY_PIPEB_DISP_SL:
+			data = i82830_graphics_device::scanline_r(i82830_graphics_device::MM_DISPLAY_PIPEB_PIXCONF, i82830_graphics_device::MM_TV_PIPEB_VTOTAL);
+			break;
+
 		default:
 		{
 			data = m_mm_block[offset];
@@ -939,6 +947,33 @@ void i82830_graphics_device::set_connected_pirq(uint8_t legacy_interrupt_pin, ui
 	agp_device::interrupt_pin_w(0, legacy_interrupt_pin);
 
 	m_pirq_pin = pirq_pin;
+}
+
+uint32_t i82830_graphics_device::scanline_r(uint32_t pixconf_index, uint32_t vtotal_index)
+{
+	// The counter only moves while the pipe is running
+	if(m_mm_block[pixconf_index] & i82830_graphics_device::GFX_PIXCONF_PIPE_EN)
+	{
+		// The frame the guest OS programmed. Both line counts are stored minus 1.
+		const uint32_t vtotal = m_mm_block[vtotal_index];
+		const uint32_t guest_visible_lines = (vtotal & 0xfff) + 1;
+		const uint32_t guest_total_lines = ((vtotal >> 16) & 0xfff) + 1;
+
+		// The frame MAME is drawing, which can have a different number of lines
+		screen_device &screen = m_svga->screen();
+		const uint32_t screen_visible_lines = screen.visible_area().bottom() + 1;
+		const uint32_t screen_total_lines = screen.height();
+
+		// In both frames vblank starts after the last visible line, so count from there and scale to the guest's lines
+		const uint32_t screen_lines_since_vblank = (screen.vpos() + screen_total_lines - screen_visible_lines) % screen_total_lines;
+		const uint32_t guest_lines_since_vblank = (screen_lines_since_vblank * guest_total_lines) / screen_total_lines;
+
+		return (guest_visible_lines + guest_lines_since_vblank) % guest_total_lines;
+	}
+	else
+	{
+		return 0;
+	}
 }
 
 void i82830_graphics_device::vblank_irq(int state)
