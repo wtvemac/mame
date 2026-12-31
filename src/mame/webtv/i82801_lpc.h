@@ -194,8 +194,8 @@ public:
 	i82801_lpc_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock, T &&cpu_tag, uint32_t main_id = 0x808624c0, uint8_t revision = 0x00, uint32_t subdevice_id = 0x00000000)
 		: i82801_lpc_device(mconfig, tag, owner, clock)
 	{
-		// 0x06: Bridge; 0x0001: ISA Bridge
-		uint32_t device_class = 0x060001;
+		// 0x06: Bridge; 0x01: ISA Bridge
+		uint32_t device_class = 0x060100;
 
 		set_ids(main_id, revision, device_class, subdevice_id);
 		set_cpu_tag(std::forward<T>(cpu_tag));
