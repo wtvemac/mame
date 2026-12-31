@@ -15,6 +15,8 @@ void i386_device::drc_mmx_nm_trap_cb()
 	drc_catch_fault_inplace(
 			[&]
 			{
+				m_core->prev_eip = m_core->eip;
+				m_core->ext = 1;
 				i386_trap(FAULT_NM, 0);
 			}
 	);
@@ -491,6 +493,7 @@ bool i386_device::drc_x0f_mmx_emms(compiler_state &ctx)
 	drcuml_block &b = ctx.block;
 
 	drc_flush_cycles(ctx);
+	UML_MOV(b, DRC_PREV_EIP, DRC_EIP);
 	UML_CALLC(b, I386_INTERP(mmx_emms), this);
 	drc_gen_fault_inplace_check(ctx);
 
