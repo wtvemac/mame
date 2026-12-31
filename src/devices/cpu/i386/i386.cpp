@@ -3607,7 +3607,10 @@ void p3celeron_device::device_reset()
 	// [ D:D] PTE Global Bit
 	// [15:15] CMOV and FCMOV
 	// [18:18] PSN (Processor Serial Number, P3 only)
-	m_feature_flags = 0x0004a111;       // TODO: enable relevant flags here
+	// [23:23] MMX
+	// [24:24] FXSAVE and FXRSTOR (CR4 bit 9)
+	// [25:25] SSE
+	m_feature_flags = 0x0384a111;       // TODO: enable relevant flags here
 
 	CHANGE_PC(m_core->eip);
 }
