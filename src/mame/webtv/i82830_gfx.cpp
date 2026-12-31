@@ -153,7 +153,7 @@ uint32_t i82830_graphics_device::gtt_lookup(uint32_t graphics_offset)
 	uint32_t page_table_entry = m_mm_block[page_table_index & (i82830_graphics_device::MM_GTT_PAGE_TABLE_SIZE - 1)];
 
 	if((page_table_entry & i82830_graphics_device::MM_GTT_PAGE_TABLE_VALID) & 0x01 && page_table_entry < m_max_physical_address)
-		return (page_table_entry >> 2) + (graphics_offset & i82830_graphics_device::MM_GTT_PAGE_ADDR32_OMASK);
+		return ((page_table_entry & ~i82830_graphics_device::MM_GTT_PAGE_SIZE_MASK) >> 2) + (graphics_offset & i82830_graphics_device::MM_GTT_PAGE_ADDR32_OMASK);
 	else
 		return i82830_graphics_device::MM_GTT_PAGE_INVALID;
 }
