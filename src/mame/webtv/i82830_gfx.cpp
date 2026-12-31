@@ -660,14 +660,6 @@ uint32_t i82830_graphics_device::mm_block_r(offs_t offset)
 			data = m_gpio_r_cb(offset);
 			break;
 
-		case i82830_graphics_device::MM_TV_HTOTAL:
-			data = 0x000004ff; // 0x280
-			break;
-
-		case i82830_graphics_device::MM_TV_VTOTAL:
-			data = 0x000003bf; // 0x1e0
-			break;
-
 		default:
 		{
 			data = m_mm_block[offset];
@@ -845,20 +837,35 @@ uint32_t i82830_graphics_device::screen_update(screen_device &screen, bitmap_rgb
 	// Plane A has the screen
 	else
 	{
-		uint32_t base = 0x00000000;
+		uint32_t base = m_mm_block[i82830_graphics_device::MM_DISPLAY_PABASE] >> 2;
 		uint32_t screen_height = i82830_graphics_device::DEFAULT_SCREEN_HEIGHT;
 		uint32_t screen_width = i82830_graphics_device::DEFAULT_SCREEN_WIDTH;
-		uint32_t stride = 0x400;
+
+		// We always show the default 640x480. A smaller picture is centered with a black border around it.
+		const uint32_t active_width = (m_mm_block[i82830_graphics_device::MM_TV_HTOTAL] & 0xfff) + 1;
+		const uint32_t active_height = (m_mm_block[i82830_graphics_device::MM_TV_VTOTAL] & 0xfff) + 1;
+		if(active_width > 1 && active_height > 1)
+		{
+			screen_width = std::min(screen_width, active_width);
+			screen_height = std::min(screen_height, active_height);
+		}
+
+		uint32_t stride = m_mm_block[i82830_graphics_device::MM_DISPLAY_PASTRIDE] >> 2;
 
 		uint32_t virtual_addr = base;
 		uint32_t physical_addr = 0x00000000;
 		uint32_t stride_overflow = (stride - screen_width);
+		uint32_t left = (i82830_graphics_device::DEFAULT_SCREEN_WIDTH - screen_width) / 2;
+		uint32_t top = (i82830_graphics_device::DEFAULT_SCREEN_HEIGHT - screen_height) / 2;
+
+		if(left > 0 || top > 0)
+			bitmap.fill(rgb_t::black(), cliprect);
 
 		uint32_t* ram = m_mcu->get_ram_pointer();
 
 		for(uint32_t y = 0; y < screen_height; y++)
 		{
-			uint32_t* line = &bitmap.pix(y);
+			uint32_t* line = &bitmap.pix(top + y, left);
 
 			bool addr_dirty = true;
 

@@ -241,10 +241,10 @@ public:
 	static constexpr uint32_t MM_DISPLAY_CURCNTR           = 0x70080 >> 2;
 	static constexpr uint32_t MM_DISPLAY_CURBASE           = 0x70084 >> 2;
 	static constexpr uint32_t MM_DISPLAY_CURPOS            = 0x70088 >> 2;
-	static constexpr uint32_t MM_DISPLAY_PACNTR            = 0x70180 >> 2; // Used on the MSNTV2; aka display plane A control. Retail MSNTV2 needs "& GFX_DSPCNTR_LINE_DOUBLE_MASK == GFX_DSPCNTR_LINE_DOUBLE" if MM_TV_UNKNOWN1 "& 0x80100000 != 0x80100000"
-	static constexpr uint32_t MM_DISPLAY_UNKNOWN3          = 0x70184 >> 2; // Used on the MSNTV2
-	static constexpr uint32_t MM_DISPLAY_UNKNOWN4          = 0x70188 >> 2; // Used on the MSNTV2; effected by if MM_TV_UNKNOWN1 "& 0x80100000 == 0x80100000"
-	static constexpr uint32_t MM_DISPLAY_UNKNOWN5          = 0x7019c >> 2; // Used on the MSNTV2; needs "!= *MM_DISPLAY_UNKNOWN3"
+	static constexpr uint32_t MM_DISPLAY_PACNTR            = 0x70180 >> 2; // Used on the MSNTV2; aka display plane A control. The BIOS halves the MM_TV_HTOTAL/MM_TV_VTOTAL size if "& GFX_DSPCNTR_LINE_DOUBLE_MASK == GFX_DSPCNTR_LINE_DOUBLE"
+	static constexpr uint32_t MM_DISPLAY_PABASE            = 0x70184 >> 2; // Used on the MSNTV2; aka display plane A base address
+	static constexpr uint32_t MM_DISPLAY_PASTRIDE          = 0x70188 >> 2; // Used on the MSNTV2; aka display plane A stride; effected by if MM_TV_UNKNOWN1 "& 0x80100000 == 0x80100000"
+	static constexpr uint32_t MM_DISPLAY_UNKNOWN5          = 0x7019c >> 2; // Used on the MSNTV2; needs "!= *MM_DISPLAY_PABASE"
 	static constexpr uint32_t MM_DISPLAY_VGACNTR           = 0x71400 >> 2;
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN6          = 0x71410 >> 2; // Used on the MSNTV2
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN7          = 0x71418 >> 2; // Used on the MSNTV2
