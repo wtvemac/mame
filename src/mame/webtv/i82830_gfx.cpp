@@ -702,6 +702,14 @@ void i82830_graphics_device::mm_block_w(offs_t offset, uint32_t data, uint32_t m
 			i82830_graphics_device::set_irq(data, CLEAR_LINE);
 			break;
 
+		case i82830_graphics_device::MM_DISPLAY_DPLYSTAS:
+			i82830_graphics_device::display_status_w(offset, i82830_graphics_device::GFX_INT_PRID_EVENT, data, mem_mask);
+			break;
+
+		case i82830_graphics_device::MM_DISPLAY_PIPEB_DPLYSTAS:
+			i82830_graphics_device::display_status_w(offset, i82830_graphics_device::GFX_INT_SECD_EVENT, data, mem_mask);
+			break;
+
 		case i82830_graphics_device::MM_DISPLAY_PACNTR:
 			if((data & mem_mask & ~m_mm_block[offset]) & i82830_graphics_device::GFX_DSPCNTR_ENABLE)
 				// Reset screen size back to defaults just in case it was changed in VGA mode
@@ -974,6 +982,19 @@ uint32_t i82830_graphics_device::scanline_r(uint32_t pixconf_index, uint32_t vto
 	{
 		return 0;
 	}
+}
+
+void i82830_graphics_device::display_status_w(uint32_t status_index, uint32_t int_mask, uint32_t data, uint32_t mem_mask)
+{
+	// Writing a 1 clears the bits within GFX_DPLYSTAS_ASSRT_MASK
+	const uint32_t cleared_bits = data & mem_mask & i82830_graphics_device::GFX_DPLYSTAS_ASSRT_MASK;
+	// Anything else a 1 is passed
+	const uint32_t enable_mask = mem_mask & ~i82830_graphics_device::GFX_DPLYSTAS_ASSRT_MASK;
+	const uint32_t enabled_bits = (data & enable_mask);
+
+	m_mm_block[status_index] = (m_mm_block[status_index] & ~(cleared_bits | enable_mask)) | enabled_bits;
+
+	i82830_graphics_device::set_irq(int_mask, ASSERT_LINE);
 }
 
 void i82830_graphics_device::vblank_irq(int state)

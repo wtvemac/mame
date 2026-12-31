@@ -56,6 +56,10 @@ public:
 	static constexpr uint32_t GFX_DPLYSTAS_LINECOMP_ASSRT      = 1 << 8;
 	static constexpr uint32_t GFX_DPLYSTAS_VBLANK_ASSRT        = 1 << 1;
 	static constexpr uint32_t GFX_DPLYSTAS_OVR_UPDATE_ASSRT    = 1 << 0;
+	static constexpr uint32_t GFX_DPLYSTAS_UNDERRUN_ASSRT      = 1 << 31;
+	static constexpr uint32_t GFX_DPLYSTAS_EVENT_MASK          = 0x0000ffff;
+	static constexpr uint32_t GFX_DPLYSTAS_EVENT_EN_SHIFT      = 16;
+	static constexpr uint32_t GFX_DPLYSTAS_ASSRT_MASK          = i82830_graphics_device::GFX_DPLYSTAS_UNDERRUN_ASSRT | i82830_graphics_device::GFX_DPLYSTAS_EVENT_MASK;
 
 	static constexpr uint32_t GFX_PIXCONF_PIPE_EN              = 1 << 31;
 
@@ -250,6 +254,7 @@ public:
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN5          = 0x7019c >> 2; // Used on the MSNTV2; needs "!= *MM_DISPLAY_PABASE"
 	static constexpr uint32_t MM_DISPLAY_PIPEB_DISP_SL     = 0x71000 >> 2;
 	static constexpr uint32_t MM_DISPLAY_PIPEB_PIXCONF     = 0x71008 >> 2;
+	static constexpr uint32_t MM_DISPLAY_PIPEB_DPLYSTAS    = 0x71024 >> 2;
 	static constexpr uint32_t MM_DISPLAY_VGACNTR           = 0x71400 >> 2;
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN6          = 0x71410 >> 2; // Used on the MSNTV2
 	static constexpr uint32_t MM_DISPLAY_UNKNOWN7          = 0x71418 >> 2; // Used on the MSNTV2
@@ -448,6 +453,7 @@ private:
 	uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
 
 	uint32_t scanline_r(uint32_t pixconf_index, uint32_t vtotal_index);
+	void display_status_w(uint32_t status_index, uint32_t event_mask, uint32_t data, uint32_t mem_mask);
 
 	void vblank_irq(int state);
 	void set_irq(uint32_t mask, int state);
