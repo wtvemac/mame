@@ -3112,6 +3112,9 @@ void i386_device::sse_movss_r128_rm128() // Opcode f3 0f 10
 	} else {
 		uint32_t ea = GetEA(modrm, 0);
 		XMM((modrm >> 3) & 0x7).d[0] = READ32(ea);
+		// Loading from memory clears the rest of the register
+		XMM((modrm >> 3) & 0x7).d[1] = 0;
+		XMM((modrm >> 3) & 0x7).q[1] = 0;
 	}
 	CYCLES(1);     // TODO: correct cycle count
 }
