@@ -230,21 +230,21 @@ void msntv2_state::configure_superio(device_t *device)
 
 	auto &superio = *downcast<lpc47m192_device *>(device);
 
-	superio.irq1_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq1_w));
-	superio.irq2_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq2_w));
-	superio.irq3_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq3_w));
-	superio.irq4_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq4_w));
-	superio.irq5_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq5_w));
-	superio.irq6_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq6_w));
-	superio.irq7_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq7_w));
-	superio.irq8_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq8_w));
-	superio.irq9_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq9_w));
-	superio.irq10_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq10_w));
-	superio.irq11_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq11_w));
-	superio.irq12_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq12_w));
-	superio.irq13_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq13_w));
-	superio.irq14_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq14_w));
-	superio.irq15_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::irq15_w));
+	superio.irq1_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq1_w));
+	superio.irq2_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq2_w));
+	superio.irq3_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq3_w));
+	superio.irq4_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq4_w));
+	superio.irq5_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq5_w));
+	superio.irq6_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq6_w));
+	superio.irq7_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq7_w));
+	superio.irq8_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq8_w));
+	superio.irq9_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq9_w));
+	superio.irq10_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq10_w));
+	superio.irq11_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq11_w));
+	superio.irq12_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq12_w));
+	superio.irq13_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq13_w));
+	superio.irq14_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq14_w));
+	superio.irq15_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::isa_irq15_w));
 
 	superio.system_reset_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::line_reset_w));
 	superio.gate_a20_callback().set(":pci:1f.0", FUNC(i82801_lpc_device::line_a20_w));
@@ -599,7 +599,7 @@ void msntv2_state::ide0_legacy_irq(int state)
 	if(ceddk_stall_hack_en)
 		msntv2_state::ceddk_stall_hack();
 
-	m_south_lpc_bridge->irq14_w(state);
+	m_south_lpc_bridge->isa_irq14_w(state);
 }
 
 void msntv2_state::ide1_legacy_irq(int state)
@@ -607,7 +607,7 @@ void msntv2_state::ide1_legacy_irq(int state)
 	if(ceddk_stall_hack_en)
 		msntv2_state::ceddk_stall_hack();
 
-	m_south_lpc_bridge->irq15_w(state);
+	m_south_lpc_bridge->isa_irq15_w(state);
 }
 
 void msntv2_state::ide_pirq(offs_t offset, uint8_t state)

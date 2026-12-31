@@ -141,6 +141,8 @@ void i82801_lpc_device::set_default_values()
 	m_tco_cntl = 0x00;
 	m_serirq_cntl = 0x10;
 	std::fill(std::begin(m_pirq_rout), std::end(m_pirq_rout), PIRQ_NOT_ROUTED);
+	m_pirq_lines = 0x00;
+	m_isa_irq_lines = 0x0000;
 	m_d31_err_cfg = 0x00;
 	m_d31_err_sts = 0x00;
 	m_pci_dma_cfg = 0x0000;
@@ -680,172 +682,186 @@ void i82801_lpc_device::eisa_irq_w(offs_t offset, uint8_t data)
 
 void i82801_lpc_device::pirq_w(offs_t offset, uint8_t state)
 {
-	switch(offset)
+	if (offset >= PIRQ_SELECT_A && offset <= PIRQ_SELECT_H)
 	{
-		case PIRQ_SELECT_A:
-			i82801_lpc_device::route_irq(m_pirq_rout[0], state);
+		const uint8_t irq = (offset - PIRQ_SELECT_A);
+
+		if(state)
+			m_pirq_lines |= (1 << irq);
+		else
+			m_pirq_lines &= ~(1 << irq);
+
+		const uint8_t pirq_rout = m_pirq_rout[offset - PIRQ_SELECT_A];
+
+		if (!(pirq_rout & PIRQ_NOT_ROUTED))
+			i82801_lpc_device::update_irq(pirq_rout & PIRQ_ROUTE_MASK);
+	}
+}
+
+inline void i82801_lpc_device::isa_irq_w(uint8_t irq, int state)
+{
+	if(state)
+		m_isa_irq_lines |= (1 << irq);
+	else
+		m_isa_irq_lines &= ~(1 << irq);
+
+	i82801_lpc_device::update_irq(irq);
+}
+
+inline void i82801_lpc_device::update_irq(uint8_t irq)
+{
+	uint8_t pirq_mask = 0x00;
+	for(int i = 0; i < PIRQ_COUNT; i++)
+	{
+		if((m_pirq_rout[i] & (PIRQ_NOT_ROUTED | PIRQ_ROUTE_MASK)) == irq)
+			pirq_mask |= (1 << i);
+	}
+
+	// An ISA device can't use an IRQ that has a PIRQ routed to it
+	const int state = (pirq_mask != 0x00) ? ((m_pirq_lines & pirq_mask) != 0x00) : BIT(m_isa_irq_lines, irq);
+
+	switch(irq)
+	{
+
+		case 0:
+			m_pic_master->ir0_w(state);
 			break;
 
-		case PIRQ_SELECT_B:
-			i82801_lpc_device::route_irq(m_pirq_rout[1], state);
+		case 1:
+			m_pic_master->ir1_w(state);
 			break;
 
-		case PIRQ_SELECT_C:
-			i82801_lpc_device::route_irq(m_pirq_rout[2], state);
+		case 2:
+			m_pic_master->ir2_w(state);
 			break;
 
-		case PIRQ_SELECT_D:
-			i82801_lpc_device::route_irq(m_pirq_rout[3], state);
+		case 3:
+			m_pic_master->ir3_w(state);
 			break;
 
-		case PIRQ_SELECT_E:
-			i82801_lpc_device::route_irq(m_pirq_rout[4], state);
+		case 4:
+			m_pic_master->ir4_w(state);
 			break;
 
-		case PIRQ_SELECT_F:
-			i82801_lpc_device::route_irq(m_pirq_rout[5], state);
+		case 5:
+			m_pic_master->ir5_w(state);
 			break;
 
-		case PIRQ_SELECT_G:
-			i82801_lpc_device::route_irq(m_pirq_rout[6], state);
+		case 6:
+			m_pic_master->ir6_w(state);
 			break;
 
-		case PIRQ_SELECT_H:
-			i82801_lpc_device::route_irq(m_pirq_rout[7], state);
+		case 7:
+			m_pic_master->ir7_w(state);
 			break;
 
-		default:
+		case 8:
+			m_pic_slave->ir0_w(state);
+			break;
+
+		case 9:
+			m_pic_slave->ir1_w(state);
+			break;
+
+		case 10:
+			m_pic_slave->ir2_w(state);
+			break;
+
+		case 11:
+			m_pic_slave->ir3_w(state);
+			break;
+
+		case 12:
+			m_pic_slave->ir4_w(state);
+			break;
+
+		case 13:
+			m_pic_slave->ir5_w(state);
+			break;
+
+		case 14:
+			m_pic_slave->ir6_w(state);
+			break;
+
+		case 15:
+			m_pic_slave->ir7_w(state);
 			break;
 	}
 }
 
-void i82801_lpc_device::route_irq(uint8_t pirq_rout, int state)
+void i82801_lpc_device::isa_irq1_w(int state)
 {
-	switch(pirq_rout)
-	{
-		case PIRQ_ROUTE_IRQ3:
-			i82801_lpc_device::irq3_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ4:
-			i82801_lpc_device::irq4_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ5:
-			i82801_lpc_device::irq5_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ6:
-			i82801_lpc_device::irq6_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ7:
-			i82801_lpc_device::irq7_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ9:
-			i82801_lpc_device::irq9_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ10:
-			i82801_lpc_device::irq10_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ11:
-			i82801_lpc_device::irq11_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ12:
-			i82801_lpc_device::irq12_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ14:
-			i82801_lpc_device::irq14_w(state);
-			break;
-
-		case PIRQ_ROUTE_IRQ15:
-			i82801_lpc_device::irq15_w(state);
-			break;
-
-		case PIRQ_NOT_ROUTED:
-		default:
-			break;
-	}
+	i82801_lpc_device::isa_irq_w(1, state);
 }
 
-void i82801_lpc_device::irq1_w(int state)
+void i82801_lpc_device::isa_irq2_w(int state)
 {
-	m_pic_master->ir1_w(state);
+	i82801_lpc_device::isa_irq_w(2, state);
 }
 
-void i82801_lpc_device::irq2_w(int state)
+void i82801_lpc_device::isa_irq3_w(int state)
 {
-	m_pic_master->ir2_w(state);
+	i82801_lpc_device::isa_irq_w(3, state);
 }
 
-void i82801_lpc_device::irq3_w(int state)
+void i82801_lpc_device::isa_irq4_w(int state)
 {
-	m_pic_master->ir3_w(state);
+	i82801_lpc_device::isa_irq_w(4, state);
 }
 
-void i82801_lpc_device::irq4_w(int state)
+void i82801_lpc_device::isa_irq5_w(int state)
 {
-	m_pic_master->ir4_w(state);
+	i82801_lpc_device::isa_irq_w(5, state);
 }
 
-void i82801_lpc_device::irq5_w(int state)
+void i82801_lpc_device::isa_irq6_w(int state)
 {
-	m_pic_master->ir5_w(state);
+	i82801_lpc_device::isa_irq_w(6, state);
 }
 
-void i82801_lpc_device::irq6_w(int state)
+void i82801_lpc_device::isa_irq7_w(int state)
 {
-	m_pic_master->ir6_w(state);
+	i82801_lpc_device::isa_irq_w(7, state);
 }
 
-void i82801_lpc_device::irq7_w(int state)
+void i82801_lpc_device::isa_irq8_w(int state)
 {
-	m_pic_master->ir7_w(state);
+	i82801_lpc_device::isa_irq_w(8, state);
 }
 
-void i82801_lpc_device::irq8_w(int state)
+void i82801_lpc_device::isa_irq9_w(int state)
 {
-	m_pic_slave->ir0_w(state);
+	i82801_lpc_device::isa_irq_w(9, state);
 }
 
-void i82801_lpc_device::irq9_w(int state)
+void i82801_lpc_device::isa_irq10_w(int state)
 {
-	m_pic_slave->ir1_w(state);
+	i82801_lpc_device::isa_irq_w(10, state);
 }
 
-void i82801_lpc_device::irq10_w(int state)
+void i82801_lpc_device::isa_irq11_w(int state)
 {
-	m_pic_slave->ir2_w(state);
+	i82801_lpc_device::isa_irq_w(11, state);
 }
 
-void i82801_lpc_device::irq11_w(int state)
+void i82801_lpc_device::isa_irq12_w(int state)
 {
-	m_pic_slave->ir3_w(state);
+	i82801_lpc_device::isa_irq_w(12, state);
 }
 
-void i82801_lpc_device::irq12_w(int state)
+void i82801_lpc_device::isa_irq13_w(int state)
 {
-	m_pic_slave->ir4_w(state);
+	i82801_lpc_device::isa_irq_w(13, state);
 }
 
-void i82801_lpc_device::irq13_w(int state)
+void i82801_lpc_device::isa_irq14_w(int state)
 {
-	m_pic_slave->ir5_w(state);
+	i82801_lpc_device::isa_irq_w(14, state);
 }
 
-void i82801_lpc_device::irq14_w(int state)
+void i82801_lpc_device::isa_irq15_w(int state)
 {
-	m_pic_slave->ir6_w(state);
-}
-
-void i82801_lpc_device::irq15_w(int state)
-{
-	m_pic_slave->ir7_w(state);
+	i82801_lpc_device::isa_irq_w(15, state);
 }
 
 void i82801_lpc_device::post_code_w(uint8_t data)
@@ -1004,7 +1020,14 @@ void i82801_lpc_device::pirq_rout_w(offs_t offset, uint8_t data)
 {
 	logerror("PIRQ%02x write %02x\n", (offset + 1), data);
 
+	const uint8_t old_pirq_rout = m_pirq_rout[offset & (PIRQ_COUNT - 1)];
+
 	m_pirq_rout[offset & (PIRQ_COUNT - 1)] = data;
+
+	if (!(old_pirq_rout & PIRQ_NOT_ROUTED))
+		i82801_lpc_device::update_irq(old_pirq_rout & PIRQ_ROUTE_MASK);
+	if (!(data & PIRQ_NOT_ROUTED))
+		i82801_lpc_device::update_irq(data & PIRQ_ROUTE_MASK);
 }
 
 uint8_t i82801_lpc_device::serirq_cntl_r()

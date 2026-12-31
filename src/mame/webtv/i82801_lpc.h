@@ -215,21 +215,21 @@ public:
 
 	void pirq_w(offs_t offset, uint8_t state);
 
-	void irq1_w(int state);
-	void irq2_w(int state);
-	void irq3_w(int state);
-	void irq4_w(int state);
-	void irq5_w(int state);
-	void irq6_w(int state);
-	void irq7_w(int state);
-	void irq8_w(int state);
-	void irq9_w(int state);
-	void irq10_w(int state);
-	void irq11_w(int state);
-	void irq12_w(int state);
-	void irq13_w(int state);
-	void irq14_w(int state);
-	void irq15_w(int state);
+	void isa_irq1_w(int state);
+	void isa_irq2_w(int state);
+	void isa_irq3_w(int state);
+	void isa_irq4_w(int state);
+	void isa_irq5_w(int state);
+	void isa_irq6_w(int state);
+	void isa_irq7_w(int state);
+	void isa_irq8_w(int state);
+	void isa_irq9_w(int state);
+	void isa_irq10_w(int state);
+	void isa_irq11_w(int state);
+	void isa_irq12_w(int state);
+	void isa_irq13_w(int state);
+	void isa_irq14_w(int state);
+	void isa_irq15_w(int state);
 
 	void log_post_codes(bool enabled) { m_log_post_codes = enabled; }
 
@@ -293,6 +293,8 @@ private:
 	uint16_t m_mon_trp_rng[4];
 	uint16_t m_mon_trp_msk;
 	uint8_t m_pirq_rout[PIRQ_COUNT];
+	uint8_t m_pirq_lines;
+	uint16_t m_isa_irq_lines;
 	uint8_t m_tco_cntl;
 	uint8_t m_gpio_cntl;
 	uint8_t m_serirq_cntl;
@@ -338,7 +340,8 @@ private:
 	void gpio_map(address_map &map);
 	void apic_map(address_map &map);
 
-	void route_irq(uint8_t pirq_rout, int state);
+	inline void isa_irq_w(uint8_t irq, int state);
+	inline void update_irq(uint8_t irq);
 
 	uint8_t get_slave_ack(offs_t offset);
 
