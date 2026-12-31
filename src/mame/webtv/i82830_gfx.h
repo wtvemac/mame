@@ -63,6 +63,17 @@ public:
 
 	static constexpr uint32_t GFX_PIXCONF_PIPE_EN              = 1 << 31;
 
+	static constexpr uint32_t GFX_GPIO_CLOCK_DIR_MASK = 1 << 0;
+	static constexpr uint32_t GFX_GPIO_CLOCK_DIR_OUT  = 1 << 1;
+	static constexpr uint32_t GFX_GPIO_CLOCK_VAL_MASK = 1 << 2;
+	static constexpr uint32_t GFX_GPIO_CLOCK_VAL_OUT  = 1 << 3;
+	static constexpr uint32_t GFX_GPIO_CLOCK_VAL_IN   = 1 << 4;
+	static constexpr uint32_t GFX_GPIO_DATA_DIR_MASK  = 1 << 8;
+	static constexpr uint32_t GFX_GPIO_DATA_DIR_OUT   = 1 << 9;
+	static constexpr uint32_t GFX_GPIO_DATA_VAL_MASK  = 1 << 10;
+	static constexpr uint32_t GFX_GPIO_DATA_VAL_OUT   = 1 << 11;
+	static constexpr uint32_t GFX_GPIO_DATA_VAL_IN    = 1 << 12;
+
 	static constexpr uint32_t GFX_OVR_IDLE             = 1 << 31;
 	static constexpr uint32_t GFX_OVR_O0_BUFFER1       = 1 << 20;
 	static constexpr uint32_t GFX_OVR_O0_FIELD1        = 1 << 19;

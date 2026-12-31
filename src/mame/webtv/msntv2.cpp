@@ -127,6 +127,8 @@ private:
 	static void configure_ethernet(device_t *device);
 	uint32_t gfx_gpio_r(offs_t offset);
 	void gfx_gpio_w(offs_t offset, uint32_t data);
+	bool gfx_gpio_clock_level() const;
+	bool gfx_gpio_data_level() const;
 	uint8_t pport_r(offs_t offset);
 	void pport_w(offs_t offset, uint8_t data);
 	void smbus_control_2d(int status);
@@ -222,6 +224,8 @@ void msntv2_state::machine_start()
 void msntv2_state::machine_reset()
 {
 	m_nxt_elf_flushed = false;
+
+	m_gfx_enc_iic = 0x00000000;
 }
 
 void msntv2_state::configure_superio(device_t *device)
@@ -310,41 +314,52 @@ void msntv2_state::configure_ethernet(device_t *device)
 
 uint32_t msntv2_state::gfx_gpio_r(offs_t offset)
 {
+	// Both lines are pulled up, so they're high unless something pulls them low
+	uint32_t data = i82830_graphics_device::GFX_GPIO_CLOCK_VAL_IN | i82830_graphics_device::GFX_GPIO_DATA_VAL_IN;
+
 	if(offset == i82830_graphics_device::MM_IOCNTL_GPIOB)
 	{
-		// There's no two-step procedure when reading. Just write the bit at position 0x0c and bit 0x04 always needs to be 1.
+		if(!gfx_gpio_clock_level())
+			data &= ~i82830_graphics_device::GFX_GPIO_CLOCK_VAL_IN;
 
-		uint32_t sda_bit = (m_cx25873->sda_read()) & 0x1;
+		if(!gfx_gpio_data_level() || !m_cx25873->sda_read())
+			data &= ~i82830_graphics_device::GFX_GPIO_DATA_VAL_IN;
+	}
 
-		return (sda_bit << 0x0c) | (1 << 0x04);
-	}
-	else
-	{
-		return 0xff;
-	}
+	return data;
 }
 
 void msntv2_state::gfx_gpio_w(offs_t offset, uint32_t data)
 {
 	if(offset == i82830_graphics_device::MM_IOCNTL_GPIOB)
 	{
-		// Based on what I see in the MSNTV v1.387 BIOS:
+		// The direction and value bits are only changed if their mask bit is set.
+		uint32_t write_mask = 0x00000000;
 
-		// Write a 1 to the i2c data line if we write 0x500 then 0x400 to the GPIOB register.
-		if(m_gfx_enc_iic == 0x500 && data == 0x400)
-			m_cx25873->sda_write(1);
-		// Write a 0 to the i2c data line if we write 0x700 then 0x600 to the GPIOB register.
-		else if(m_gfx_enc_iic == 0x700 && data == 0x600)
-			m_cx25873->sda_write(0);
-		// Write a 1 to the i2c clock line if we write 0x005 then 0x004 to the GPIOB register.
-		else if(m_gfx_enc_iic == 0x005 && data == 0x004)
-			m_cx25873->scl_write(1);
-		// Write a 0 to the i2c clock line if we write 0x007 then 0x006 to the GPIOB register.
-		else if(m_gfx_enc_iic == 0x007 && data == 0x006)
-			m_cx25873->scl_write(0);
+		if(data & i82830_graphics_device::GFX_GPIO_CLOCK_DIR_MASK)
+			write_mask |= i82830_graphics_device::GFX_GPIO_CLOCK_DIR_OUT;
+		if(data & i82830_graphics_device::GFX_GPIO_CLOCK_VAL_MASK)
+			write_mask |= i82830_graphics_device::GFX_GPIO_CLOCK_VAL_OUT;
+		if(data & i82830_graphics_device::GFX_GPIO_DATA_DIR_MASK)
+			write_mask |= i82830_graphics_device::GFX_GPIO_DATA_DIR_OUT;
+		if(data & i82830_graphics_device::GFX_GPIO_DATA_VAL_MASK)
+			write_mask |= i82830_graphics_device::GFX_GPIO_DATA_VAL_OUT;
 
-		m_gfx_enc_iic = data;
+		m_gfx_enc_iic = (m_gfx_enc_iic & ~write_mask) | (data & write_mask);
+
+		m_cx25873->sda_write(gfx_gpio_data_level());
+		m_cx25873->scl_write(gfx_gpio_clock_level());
 	}
+}
+
+bool msntv2_state::gfx_gpio_clock_level() const
+{
+	return !(m_gfx_enc_iic & i82830_graphics_device::GFX_GPIO_CLOCK_DIR_OUT) || (m_gfx_enc_iic & i82830_graphics_device::GFX_GPIO_CLOCK_VAL_OUT);
+}
+
+bool msntv2_state::gfx_gpio_data_level() const
+{
+	return !(m_gfx_enc_iic & i82830_graphics_device::GFX_GPIO_DATA_DIR_OUT) || (m_gfx_enc_iic & i82830_graphics_device::GFX_GPIO_DATA_VAL_OUT);
 }
 
 void msntv2_state::smbus_control_2d(int status)
