@@ -2806,18 +2806,19 @@ void pentium_device::execute_set_input(int irqline, int state)
 
 void i386_device::i386_set_a20_line(int state)
 {
-	if (state)
+	const offs_t new_mask = state ? ~offs_t(0) : ~(offs_t(1) << 20);
+
+	if (new_mask != m_core->a20_mask)
 	{
-		m_core->a20_mask = ~offs_t(0);
+		m_core->a20_mask = new_mask;
+
+		// TODO: how does A20M and the tlb interact
+		vtlb_flush_dynamic();
+
+		m_core->drc_cache_dirty = true;
 	}
-	else
-	{
-		m_core->a20_mask = ~(offs_t(1) << 20);
-	}
-	// TODO: how does A20M and the tlb interact
-	vtlb_flush_dynamic();
-	m_core->drc_cache_dirty = true;
 }
+
 
 void i386_device::execute_run()
 {
