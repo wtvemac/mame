@@ -192,6 +192,8 @@ void msntv2_state::device_resolve_objects()
 		GFX_MMADR_START + (i82830_graphics_device::MM_CNTL_PRINGBUF_HEAD << 2),
 		GFX_MMADR_START + (i82830_graphics_device::MM_CNTL_PRINGBUF_TAIL << 2),
 		GFX_MMADR_START + (i82830_graphics_device::MM_CNTL_IIR << 2),
+		GFX_MMADR_START + (i82830_graphics_device::MM_CNTL_IER << 2),
+		GFX_MMADR_START + (i82830_graphics_device::MM_CNTL_ISR << 2),
 		GFX_MMADR_START + (i82830_graphics_device::MM_DISPLAY_DISP_SL << 2),
 		GFX_MMADR_START + (i82830_graphics_device::MM_DISPLAY_PIPEB_DISP_SL << 2),
 		GFX_MMADR_START + (i82830_graphics_device::MM_DISPLAY_DPLYSTAS << 2),

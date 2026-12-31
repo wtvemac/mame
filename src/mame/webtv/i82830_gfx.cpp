@@ -36,6 +36,8 @@ void i82830_graphics_device::device_reset()
 
 	status = 0x0090;
 
+	m_irq_asserted = false;
+
 	m_gmadr = i82830_graphics_device::GFX_MEM_TYPE_ANY | i82830_graphics_device::GFX_MEM_PREFETCHABLE;
 	m_mmadr = i82830_graphics_device::GFX_MEM_TYPE_ANY;
 
@@ -306,7 +308,7 @@ bool i82830_graphics_device::execute_ps_instruction(uint32_t instruction, ins_pa
 		case MI_PS_CMD_OVERLAY_FLIP:
 			//uint32_t address = i82830_graphics_device::instruction_buffer_shift(parser_state);
 			i82830_graphics_device::instruction_buffer_skip(parser_state, 1);
-			i82830_graphics_device::set_irq(i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING, ASSERT_LINE);
+			m_mm_block[i82830_graphics_device::MM_CNTL_ISR] |= i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING;
 			return true;
 
 		case MI_PS_CMD_LOAD_SCAN_LINES_INCL:
@@ -699,7 +701,23 @@ void i82830_graphics_device::mm_block_w(offs_t offset, uint32_t data, uint32_t m
 			break;
 
 		case i82830_graphics_device::MM_CNTL_IIR:
-			i82830_graphics_device::set_irq(data, CLEAR_LINE);
+			m_mm_block[offset] &= ~(data & mem_mask);
+			i82830_graphics_device::update_irq_line();
+
+			// A pipe event that's still asserted sets its bit again
+			i82830_graphics_device::set_irq(m_mm_block[i82830_graphics_device::MM_CNTL_ISR] & (i82830_graphics_device::GFX_INT_PRID_EVENT | i82830_graphics_device::GFX_INT_SECD_EVENT));
+			break;
+
+		case i82830_graphics_device::MM_CNTL_IER:
+			COMBINE_DATA(&m_mm_block[offset]);
+
+			i82830_graphics_device::update_irq_line();
+			break;
+
+		case i82830_graphics_device::MM_CNTL_ISR:
+		case i82830_graphics_device::MM_DISPLAY_DISP_SL:
+		case i82830_graphics_device::MM_DISPLAY_PIPEB_DISP_SL:
+			// Read only
 			break;
 
 		case i82830_graphics_device::MM_DISPLAY_DPLYSTAS:
@@ -984,6 +1002,37 @@ uint32_t i82830_graphics_device::scanline_r(uint32_t pixconf_index, uint32_t vto
 	}
 }
 
+void i82830_graphics_device::vblank_irq(int state)
+{
+	if(state)
+	{
+		m_mm_block[i82830_graphics_device::MM_OVERLAY_DOVOSTA] |= i82830_graphics_device::GFX_OVR_IDLE;
+
+		if(m_mm_block[i82830_graphics_device::MM_CNTL_ISR] & i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING)
+		{
+			// The interrupt is for when the flip is done
+			m_mm_block[i82830_graphics_device::MM_CNTL_ISR] &= (~i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING);
+
+			i82830_graphics_device::set_irq(i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING);
+		}
+
+		m_mm_block[i82830_graphics_device::MM_DISPLAY_DPLYSTAS] |= i82830_graphics_device::GFX_DPLYSTAS_VBLANK_ASSRT;
+		i82830_graphics_device::update_display_event(i82830_graphics_device::MM_DISPLAY_DPLYSTAS, i82830_graphics_device::GFX_INT_PRID_EVENT);
+
+		if(m_mm_block[i82830_graphics_device::MM_DISPLAY_DPLYSTAS] & i82830_graphics_device::GFX_DPLYSTAS_VBLANK_EN)
+			i82830_graphics_device::set_irq(i82830_graphics_device::GFX_INT_PRID_VBLANK);
+
+		if(m_mm_block[i82830_graphics_device::MM_DISPLAY_PIPEB_PIXCONF] & i82830_graphics_device::GFX_PIXCONF_PIPE_EN)
+		{
+			m_mm_block[i82830_graphics_device::MM_DISPLAY_PIPEB_DPLYSTAS] |= i82830_graphics_device::GFX_DPLYSTAS_VBLANK_ASSRT;
+			i82830_graphics_device::update_display_event(i82830_graphics_device::MM_DISPLAY_PIPEB_DPLYSTAS, i82830_graphics_device::GFX_INT_SECD_EVENT);
+
+			if(m_mm_block[i82830_graphics_device::MM_DISPLAY_PIPEB_DPLYSTAS] & i82830_graphics_device::GFX_DPLYSTAS_VBLANK_EN)
+				i82830_graphics_device::set_irq(i82830_graphics_device::GFX_INT_SECD_VBLANK);
+		}
+	}
+}
+
 void i82830_graphics_device::display_status_w(uint32_t status_index, uint32_t int_mask, uint32_t data, uint32_t mem_mask)
 {
 	// Writing a 1 clears the bits within GFX_DPLYSTAS_ASSRT_MASK
@@ -994,58 +1043,41 @@ void i82830_graphics_device::display_status_w(uint32_t status_index, uint32_t in
 
 	m_mm_block[status_index] = (m_mm_block[status_index] & ~(cleared_bits | enable_mask)) | enabled_bits;
 
-	i82830_graphics_device::set_irq(int_mask, ASSERT_LINE);
+	i82830_graphics_device::update_display_event(status_index, int_mask);
 }
 
-void i82830_graphics_device::vblank_irq(int state)
+void i82830_graphics_device::update_display_event(uint32_t status_index, uint32_t int_mask)
 {
-	i82830_graphics_device::set_irq(i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING, CLEAR_LINE);
-	m_mm_block[MM_OVERLAY_DOVOSTA] |= i82830_graphics_device::GFX_OVR_IDLE;
+	const uint32_t status = m_mm_block[status_index];
+	const uint32_t pending = status & (status >> i82830_graphics_device::GFX_DPLYSTAS_EVENT_EN_SHIFT) & i82830_graphics_device::GFX_DPLYSTAS_EVENT_MASK;
 
-	bool can_vblank_assert = false;
+	uint32_t &isr = m_mm_block[i82830_graphics_device::MM_CNTL_ISR];
 
-	can_vblank_assert = (m_mm_block[i82830_graphics_device::MM_DISPLAY_DPLYSTAS] & i82830_graphics_device::GFX_DPLYSTAS_VBLANK_EN);
-	can_vblank_assert = (m_mm_block[i82830_graphics_device::MM_DISPLAY_DPLYSTAS] & i82830_graphics_device::GFX_DPLYSTAS_VBLANK_ASSRT) && can_vblank_assert;
-
-	if (can_vblank_assert)
-		i82830_graphics_device::set_irq(i82830_graphics_device::GFX_INT_PRID_VBLANK, ASSERT_LINE);
+	if(!pending)
+	{
+		isr &= ~int_mask;
+	}
+	else if(!(isr & int_mask))
+	{
+		isr |= int_mask;
+		i82830_graphics_device::set_irq(int_mask);
+	}
 }
 
-void i82830_graphics_device::set_irq(uint32_t mask, int state)
+void i82830_graphics_device::set_irq(uint32_t mask)
 {
-	bool irq_enabled = false;
+	m_mm_block[i82830_graphics_device::MM_CNTL_IIR] |= mask & (~m_mm_block[i82830_graphics_device::MM_CNTL_IMR]);
 
-	if (state == ASSERT_LINE)
+	i82830_graphics_device::update_irq_line();
+}
+
+void i82830_graphics_device::update_irq_line()
+{
+	const bool asserted = (intr_line > 0) && (m_mm_block[i82830_graphics_device::MM_CNTL_IIR] & m_mm_block[i82830_graphics_device::MM_CNTL_IER]);
+
+	if(asserted != m_irq_asserted)
 	{
-		// Interrupt Mask Register
-		uint32_t filtered_mask = mask & (~m_mm_block[i82830_graphics_device::MM_CNTL_IMR]);
-
-		// Interrupt Identity Register
-		m_mm_block[i82830_graphics_device::MM_CNTL_IIR] |= filtered_mask;
-
-		if (filtered_mask & i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING)
-			m_mm_block[i82830_graphics_device::MM_CNTL_IIR] &= (~i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING);
-
-		// Interrupt Enable Register
-		if (m_mm_block[i82830_graphics_device::MM_CNTL_IER] & mask)
-		{
-			// Interrupt Status Register
-			m_mm_block[i82830_graphics_device::MM_CNTL_ISR] |= mask;
-
-			irq_enabled = (filtered_mask != 0);
-		}
+		m_irq_asserted = asserted;
+		m_pirq_w_cb(m_pirq_pin, asserted ? ASSERT_LINE : CLEAR_LINE);
 	}
-	else
-	{
-		m_mm_block[i82830_graphics_device::MM_CNTL_IIR] &= (~mask);
-		m_mm_block[i82830_graphics_device::MM_CNTL_ISR] &= (~mask);
-
-		if (mask & i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING)
-			m_mm_block[i82830_graphics_device::MM_CNTL_IIR] |= i82830_graphics_device::GFX_INT_OVR0_FLIP_PENDING;
-
-		irq_enabled = true;
-	}
-
-	if (irq_enabled && intr_line > 0)
-		m_pirq_w_cb(m_pirq_pin, state);
 }

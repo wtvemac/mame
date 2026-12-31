@@ -379,6 +379,8 @@ private:
 
 	uint8_t m_pirq_pin;
 
+	bool m_irq_asserted;
+
 	uint32_t m_gmadr;
 	uint32_t m_mmadr;
 	uint16_t m_miscc;
@@ -454,9 +456,11 @@ private:
 
 	uint32_t scanline_r(uint32_t pixconf_index, uint32_t vtotal_index);
 	void display_status_w(uint32_t status_index, uint32_t event_mask, uint32_t data, uint32_t mem_mask);
+	void update_display_event(uint32_t status_index, uint32_t event_mask);
 
 	void vblank_irq(int state);
-	void set_irq(uint32_t mask, int state);
+	void set_irq(uint32_t mask);
+	void update_irq_line();
 
 };
 
