@@ -131,6 +131,42 @@ void i82830_host_device::map_extra(uint64_t memory_window_start, uint64_t memory
 		memory_space->install_ram(0x000a0000, 0x000bffff, &m_ram[0x000a0000 >> 2]);
 	}
 
+	i82830_host_device::map_pam(memory_space);
+
+	if(ram_size > 0x00100000)
+	{
+		memory_space->install_ram(0x00100000, (ram_size - 1), &m_ram[0x00100000 >> 2]);
+	}
+
+	if(m_smram_cntl & i82830_host_device::SMRAM_CNTL_G_EN)
+	{
+		//
+		// High System Management Area
+		//
+
+		if(m_esmram_cntl & i82830_host_device::ESMRAM_CNTL_H_EN)
+		{
+			memory_space->install_ram(0xfeda0000, 0xfedbffff, &m_ram[0x000a0000 >> 2]);
+		}
+	}
+
+	if(m_gcc0 & i82830_host_device::GMCH_CNTL0_RRBAR_EN)
+	{
+		uint16_t rmbar = (m_rrbar & i82830_host_device::RRBAR_BASE_MASK);
+		if(rmbar != 0x00000000)
+			io_space->install_device(rmbar, rmbar + (i82830_host_device::RRBAR_SIZE - 1), *this, &i82830_host_device::rrbar_map);
+	}
+}
+
+void i82830_host_device::remap_single_device(pci_device *dev)
+{
+	pci_host_device::remap_single_device(dev);
+
+	i82830_host_device::map_pam(&m_hostcpumem->space(AS_PROGRAM));
+}
+
+void i82830_host_device::map_pam(address_space *memory_space)
+{
 	// m_pam[0]=30, m_pam[1]=33, m_pam[2]=33, m_pam[3]=33, m_pam[4]=33, m_pam[5]=33, m_pam[6]=33
 
 	//
@@ -164,30 +200,6 @@ void i82830_host_device::map_extra(uint64_t memory_window_start, uint64_t memory
 
 	i82830_host_device::install_pam(memory_space, m_pam[6] >> PAM_30_SHIFT, 0x000e8000, 0x000ebfff);
 	i82830_host_device::install_pam(memory_space, m_pam[6] >> PAM_74_SHIFT, 0x000ec000, 0x000effff);
-
-	if(ram_size > 0x00100000)
-	{
-		memory_space->install_ram(0x00100000, (ram_size - 1), &m_ram[0x00100000 >> 2]);
-	}
-
-	if(m_smram_cntl & i82830_host_device::SMRAM_CNTL_G_EN)
-	{
-		//
-		// High System Management Area
-		//
-
-		if(m_esmram_cntl & i82830_host_device::ESMRAM_CNTL_H_EN)
-		{
-			memory_space->install_ram(0xfeda0000, 0xfedbffff, &m_ram[0x000a0000 >> 2]);
-		}
-	}
-
-	if(m_gcc0 & i82830_host_device::GMCH_CNTL0_RRBAR_EN)
-	{
-		uint16_t rmbar = (m_rrbar & i82830_host_device::RRBAR_BASE_MASK);
-		if(rmbar != 0x00000000)
-			io_space->install_device(rmbar, rmbar + (i82830_host_device::RRBAR_SIZE - 1), *this, &i82830_host_device::rrbar_map);
-	}
 }
 
 void i82830_host_device::install_pam(address_space *memory_space, uint8_t attr, uint64_t memory_window_start, uint64_t memory_window_end)

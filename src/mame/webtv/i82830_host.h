@@ -207,6 +207,8 @@ protected:
 	virtual void map_extra(uint64_t memory_window_start, uint64_t memory_window_end, uint64_t memory_offset, address_space *memory_space,
 							uint64_t io_window_start, uint64_t io_window_end, uint64_t io_offset, address_space *io_space) override ATTR_COLD;
 
+	virtual void remap_single_device(pci_device *dev) override;
+
 	virtual void config_map(address_map &map) override ATTR_COLD;
 
 	virtual uint8_t capptr_r() override ATTR_COLD;
@@ -253,6 +255,7 @@ private:
 	
 	void set_default_values();
 
+	void map_pam(address_space *memory_space);
 	void install_pam(address_space *memory_space, uint8_t attr, uint64_t memory_window_start, uint64_t memory_window_end);
 
 	uint8_t sspace_r(offs_t offset);
