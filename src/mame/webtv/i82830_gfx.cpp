@@ -297,6 +297,10 @@ bool i82830_graphics_device::execute_ps_instruction(uint32_t instruction, ins_pa
 			// EMAC(NOTE): not implemented
 			return true;
 
+		case MI_PS_CMD_USER_INTERRUPT:
+			i82830_graphics_device::set_irq(i82830_graphics_device::GFX_INT_USER_INT);
+			return true;
+
 		case MI_PS_CMD_WAIT_FOR_EVENT:
 			// EMAC(NOTE): not implemented
 			return true;
@@ -322,9 +326,28 @@ bool i82830_graphics_device::execute_ps_instruction(uint32_t instruction, ins_pa
 
 		case MI_PS_CMD_STORE_DWORD_IMM:
 		{
+			// This takes a physical address
 			uint32_t address = i82830_graphics_device::instruction_buffer_shift(parser_state);
 			uint32_t data = i82830_graphics_device::instruction_buffer_shift(parser_state);
-			i82830_graphics_device::graphics_memory_write((0x04000000 + address) >> 2, data);
+
+			if(address < m_max_physical_address)
+				m_mcu->get_ram_pointer()[address >> 2] = data;
+
+			return true;
+		}
+
+		case MI_PS_CMD_STORE_DWORD_INDEX:
+		{
+			// This is an offset into the hardware status page, which is set using a physical address
+			uint32_t address = i82830_graphics_device::instruction_buffer_shift(parser_state);
+			uint32_t data = i82830_graphics_device::instruction_buffer_shift(parser_state);
+			uint32_t status_page = m_mm_block[i82830_graphics_device::MM_CNTL_HWS_PGA] & ~i82830_graphics_device::MM_GTT_PAGE_SIZE_MASK;
+
+			if(status_page == 0x00000000)
+				i82830_graphics_device::graphics_memory_write((0x04000000 + address) >> 2, data);
+			else if(status_page < m_max_physical_address)
+				m_mcu->get_ram_pointer()[(status_page | (address & i82830_graphics_device::MM_GTT_PAGE_SIZE_MASK)) >> 2] = data;
+
 			return true;
 		}
 

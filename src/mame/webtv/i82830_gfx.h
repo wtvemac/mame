@@ -267,12 +267,14 @@ public:
 	static constexpr uint32_t MI_PS_SUBTYPE_SHIFT                      = 23;
 	static constexpr uint32_t MI_PS_SUBTYPE_MASK                       = 0x3f << i82830_graphics_device::MI_PS_SUBTYPE_SHIFT;
 	static constexpr uint32_t MI_PS_CMD_NOP_IDENTIFICATION             = 0x00000000;
+	static constexpr uint32_t MI_PS_CMD_USER_INTERRUPT                 = 0x01000000;
 	static constexpr uint32_t MI_PS_CMD_WAIT_FOR_EVENT                 = 0x01800000;
 	static constexpr uint32_t MI_PS_CMD_FLUSH                          = 0x02000000;
 	static constexpr uint32_t MI_PS_CMD_OVERLAY_FLIP                   = 0x08800000;
 	static constexpr uint32_t MI_PS_CMD_LOAD_SCAN_LINES_INCL           = 0x09000000;
 	static constexpr uint32_t MI_PS_CMD_SET_CONTEXT                    = 0x0c000000;
-	static constexpr uint32_t MI_PS_CMD_STORE_DWORD_IMM                = 0x10800000;
+	static constexpr uint32_t MI_PS_CMD_STORE_DWORD_IMM                = 0x10000000;
+	static constexpr uint32_t MI_PS_CMD_STORE_DWORD_INDEX              = 0x10800000;
 	static constexpr uint32_t MI_PS_CMD_LOAD_REGISTER_IMM              = 0x11000000;
 
 	static constexpr uint32_t MI_TYPE_2D                               = 0x02 << 29;
