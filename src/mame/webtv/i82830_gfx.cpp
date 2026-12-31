@@ -228,7 +228,7 @@ bool i82830_graphics_device::execute_instruction_buffer(uint32_t mm_ringbuf_inde
 	ins_parser_state_t parser_state = {
 		.start_addr = m_mm_block[mm_ringbuf_index + i82830_graphics_device::MM_CNTL_RINGBUF_START_OFFSET],
 		.cur_addr  = 0x00000000,
-		.size       = i82830_graphics_device::MM_CNTL_RINGBUF_MAX_SIZE,
+		.size       = (m_mm_block[mm_ringbuf_index + i82830_graphics_device::MM_CNTL_RINGBUF_CNTL_OFFSET] & i82830_graphics_device::MM_CNTL_RINGBUF_CNTL_LENM) + i82830_graphics_device::MM_GTT_PAGE_SIZE,
 		.head       = m_mm_block[mm_ringbuf_index + i82830_graphics_device::MM_CNTL_RINGBUF_HEAD_OFFSET],
 		.tail       = m_mm_block[mm_ringbuf_index + i82830_graphics_device::MM_CNTL_RINGBUF_TAIL_OFFSET]
 	};

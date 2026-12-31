@@ -102,7 +102,7 @@ public:
 	static constexpr uint32_t MM_CNTL_RINGBUF_HEAD_OFFSET  = 0x00000001;
 	static constexpr uint32_t MM_CNTL_RINGBUF_START_OFFSET = 0x00000002;
 	static constexpr uint32_t MM_CNTL_RINGBUF_CNTL_OFFSET  = 0x00000003;
-	static constexpr uint32_t MM_CNTL_RINGBUF_CNTL_LENM    = 0x001ff000;
+	static constexpr uint32_t MM_CNTL_RINGBUF_CNTL_LENM    = 0x001ff000; // number of 4kB pages, minus 1
 	static constexpr uint32_t MM_CNTL_RINGBUF_CNTL_RMASK   = 0x00000006;
 	static constexpr uint32_t MM_CNTL_RINGBUF_CNTL_R16     = 1 << 1;
 	static constexpr uint32_t MM_CNTL_RINGBUF_CNTL_R32     = 3 << 1;
