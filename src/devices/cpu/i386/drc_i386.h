@@ -217,6 +217,8 @@ struct i386_device::compiler_state
 	offs_t       cursor = 0;
 	uint8_t      mode   = 0;
 
+	uint32_t hash_mode = 0;
+
 	int total_cycles   = 0;
 	int pending_cycles = 0;
 
@@ -270,7 +272,8 @@ struct i386_device::compiler_state
 #define DRC_PREV_EIP uml::mem(&m_core->prev_eip)
 #define DRC_CYCLES   uml::mem(&m_core->cycles)
 
-#define PAGE_MODE_ENABLED (m_core->cr[0] & CR0_PG)
+#define PAGE_MODE_ENABLED      (m_core->cr[0] & CR0_PG)
+#define PROTECTED_MODE_ENABLED (m_core->cr[0] & CR0_PE)
 
 #define DRC_REG32(reg_idx) uml::mem(&m_core->reg.d[reg_idx])
 #define DRC_REG16(reg_idx) uml::mem(&m_core->reg.w[reg_idx])

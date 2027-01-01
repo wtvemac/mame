@@ -27,7 +27,7 @@
 void i386_device::init_drc()
 {
 	uint32_t flags = 0;
-	m_drc_uml.initialize(flags, 2, 32, 0, I386DRC_COMPILE_FORWARDS_BYTES);
+	m_drc_uml.initialize(flags, I386DRC_MODE_COUNT, 32, 0, I386DRC_COMPILE_FORWARDS_BYTES);
 
 	m_core = m_drc_uml.cache_alloc_near<internal_i386_state>();
 	if (!m_core)
@@ -208,7 +208,7 @@ void i386_device::static_generate_entry_point(drcuml_block &b)
 
 	UML_HANDLE(b, *m_entry);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 }
 
 
@@ -279,7 +279,7 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 	// Page variants only match the part of the sequence that's in the first page, so they can't be used if the entire sequence is checked at once.
 	const bool check_sequence = check_content && !check_pagevri;
 
-	const uint32_t hash_mode = mode;
+	const uint32_t hash_mode = mode | m_core->drc_mode_bits;
 	const uint64_t variant_key = (uint64_t(hash_mode) << 32) | pc;
 
 	if (compile_reason == EXECUTE_CACHE_FAULT && !check_sequence)
@@ -363,7 +363,7 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 					{
 
 						UML_LABEL(b, seqhead->pc);
-						UML_HASHJMP(b, DRC_SEG(CS, d), seqhead->pc, *m_nocode);
+						drc_gen_hashjmp(b, seqhead->pc, *m_nocode);
 
 						continue;
 					}
@@ -425,7 +425,7 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 						UML_CMP(b, DRC_CYCLES, 0);
 						UML_EXHc(b, COND_LE, *m_out_of_cycles, next_pc);
 
-						UML_HASHJMP(b, DRC_SEG(CS, d), next_pc, *m_nocode);
+						drc_gen_hashjmp(b, next_pc, *m_nocode);
 					}
 				}
 
@@ -1202,6 +1202,8 @@ inline i386_device::compiler_state i386_device::drc_create_compiler_state(drcuml
 		.cursor = pc,
 		.mode   = mode,
 
+		.hash_mode = mode | m_core->drc_mode_bits,
+
 		.total_cycles   = 0,
 		.pending_cycles = 0,
 
@@ -1233,7 +1235,7 @@ inline bool i386_device::drc_gen_control_transfer_cb(compiler_state &ctx, offs_t
 	UML_CMP(b, DRC_CYCLES, 0);
 	UML_EXHc(b, COND_LE, *m_out_of_cycles, DRC_PC);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 
 	if (end_block)
 		ctx.block_ended = true;
@@ -1264,7 +1266,7 @@ inline void i386_device::drc_gen_fault_inplace_check(compiler_state &ctx)
 	UML_CMP(b, DRC_CYCLES, 0);
 	UML_EXHc(b, COND_LE, *m_out_of_cycles, DRC_PC);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_fault);
+	drc_gen_hashjmp(b, DRC_PC, *m_fault);
 
 	UML_LABEL(b, no_fault);
 }
@@ -1283,8 +1285,61 @@ inline void i386_device::drc_leave_interpreter()
 {
 	m_core->flags_optype    = FLAGS_OPTYPE_UNKNOWN;
 	m_core->flags_of_direct = 0;
+
+	drc_update_mode();
 }
 
+inline void i386_device::drc_update_mode()
+{
+	uint32_t new_mode_bits = 0x00000000;
+	if (PROTECTED_MODE_ENABLED)
+		new_mode_bits |= I386DRC_MODE_PE;
+	if (PAGE_MODE_ENABLED)
+		new_mode_bits |= I386DRC_MODE_PG;
+
+	if (new_mode_bits == m_core->drc_mode_bits)
+		return;
+
+	m_core->drc_mode_bits = new_mode_bits;
+
+	// The OS usually changes modes after it loads something new
+	constexpr uint32_t ALL_CONT = (I386DRC_SMC_CHECK_NCONT | I386DRC_SMC_CHECK_PCONT);
+	if ((m_drc_options & (ALL_CONT | I386DRC_SMC_32BITCONT_SKIP)) != ALL_CONT)
+	{
+		m_core->drc_cache_dirty = true;
+		m_core->cycles          = 0;
+	}
+}
+
+inline void i386_device::drc_gen_hashjmp(drcuml_block &b, const uml::parameter &pc, uml::code_handle &handle)
+{
+	UML_OR(b, uml::mem(&m_core->drc_hash_mode), DRC_SEG(CS, d), uml::mem(&m_core->drc_mode_bits));
+	UML_HASHJMP(b, uml::mem(&m_core->drc_hash_mode), pc, handle);
+}
+
+// The rest of the block was compiled for the mode that was active before CR0 was written, so leave if that's no longer the case.
+inline void i386_device::drc_gen_mode_change_check(compiler_state &ctx)
+{
+	drcuml_block &b = ctx.block;
+
+	const uml::code_label same_mode = NEW_LBL(ctx);
+	const offs_t next_pc = ctx.desc->pc + ctx.desc->length;
+
+	drc_flush_cycles(ctx);
+
+	UML_CMP(b, uml::mem(&m_core->drc_mode_bits), ctx.hash_mode & ~I386DRC_MODE_D);
+	UML_JMPc(b, COND_E, same_mode);
+
+	UML_MOV(b, DRC_PC, next_pc);
+	UML_SUB(b, DRC_EIP, next_pc, DRC_SEG(CS, base));
+
+	UML_CMP(b, DRC_CYCLES, 0);
+	UML_EXHc(b, COND_LE, *m_out_of_cycles, next_pc);
+
+	drc_gen_hashjmp(b, next_pc, *m_nocode);
+
+	UML_LABEL(b, same_mode);
+}
 
 inline void i386_device::drc_record_cycles(compiler_state &ctx, int cycles_id)
 {

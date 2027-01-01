@@ -763,6 +763,8 @@ inline bool i386_device::drc_gen_0f01_lmsw(compiler_state &ctx, uint8_t modrm, b
 		drc_record_cycles(ctx, CYCLES_LMSW_MEM);
 	}
 
+	drc_gen_mode_change_check(ctx);
+
 	return true;
 }
 
@@ -871,6 +873,7 @@ bool i386_device::drc_x0f_mov_cr_r32(compiler_state &ctx)
 			UML_MOV(b, DRC_SCR32, DRC_REG32(src));
 			UML_CALLC(b, I386_CB(drc_write_cr0_cb), this);
 			drc_record_cycles(ctx, CYCLES_MOV_REG_CR0);
+			drc_gen_mode_change_check(ctx);
 			return true;
 		case 2:
 			drc_flush_cycles(ctx);
@@ -900,17 +903,9 @@ void i386_device::drc_write_cr0_cb()
 	uint32_t old  = m_core->cr[0];
 	m_core->cr[0] = m_core->data32;
 	if ((old ^ m_core->cr[0]) & CR0_PG) // Page mode was toggled on or off
-	{
 		vtlb_flush_dynamic();
-		m_core->drc_cache_dirty = true;
-		m_core->cycles          = 0;
-	}
 
-	if ((old ^ m_core->cr[0]) & CR0_PE) // Protected mode was toggled on or off
-	{
-		m_core->drc_cache_dirty = true;
-		m_core->cycles          = 0;
-	}
+	drc_update_mode();
 }
 
 
@@ -918,18 +913,14 @@ void i386_device::drc_write_cr4_cb()
 {
 	uint32_t old  = m_core->cr[4];
 	m_core->cr[4] = m_core->data32;
-	if ((old ^ m_core->cr[4]) & 0x90)
-	{
+	// Windows toggles PGE to flush the TLB. Compiled code doesn't depend on CR4, so it can stay.
+	if ((old ^ m_core->cr[4]) & (CR4_PGE | CR4_PSE))
 		vtlb_flush_dynamic();
-		m_core->drc_cache_dirty = true;
-		m_core->cycles          = 0;
-	}
 }
 
 
 void i386_device::drc_lmsw_cb()
 {
-	uint32_t old = m_core->cr[0];
 	uint16_t val = (uint16_t)(m_core->data32 & 0xffff);
 
 	if (PROTECTED_MODE)
@@ -937,11 +928,7 @@ void i386_device::drc_lmsw_cb()
 
 	m_core->cr[0] = (m_core->cr[0] & ~(CR0_PE | CR0_MP | CR0_EM | CR0_TS)) | (val & (CR0_PE | CR0_MP | CR0_EM | CR0_TS));
 
-	if ((old ^ m_core->cr[0]) & CR0_PE) // Protected mode was toggled on or off
-	{
-		m_core->drc_cache_dirty = true;
-		m_core->cycles          = 0;
-	}
+	drc_update_mode();
 }
 
 // ----------------------------------------------------------------------------

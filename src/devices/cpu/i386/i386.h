@@ -613,6 +613,8 @@ protected:
 		uint32_t     x87_check_result;
 
 		uint32_t drc_cache_dirty;
+		uint32_t drc_mode_bits;
+		uint32_t drc_hash_mode;
 		uint32_t drc_cached_invariant;
 
 		uint64_t mem_diag_addr;
@@ -639,6 +641,13 @@ protected:
 
 	drcuml_state m_drc_uml;
 	std::unique_ptr<frontend>     m_drcfe;
+
+	// Compiled code depends on CS.D (default operand size), CR0.PE (protected mode or CR0 bit 0) and CR0.PG (page mode or CR0 bit 31), so each combination has its own hash table. This way the cache survives
+	// This helps manage DRC cache better. For example, the Windows code switches CR0.PE+CR0.PG mode often to do BIOS calls.
+	static constexpr uint32_t I386DRC_MODE_COUNT = 1 << 3;
+	static constexpr uint32_t I386DRC_MODE_D     = 1 << 0;
+	static constexpr uint32_t I386DRC_MODE_PE    = 1 << 1;
+	static constexpr uint32_t I386DRC_MODE_PG    = 1 << 2;
 
 	static constexpr int    I386DRC_COMPILE_BACKWARDS_BYTES = 128;
 	static constexpr int    I386DRC_COMPILE_FORWARDS_BYTES  = 512;
@@ -980,6 +989,9 @@ protected:
 	bool drc_x0f_cmpxchg(compiler_state &ctx);
 	// DRC control flow operations (jmp, jcc, call etc...)
 	void drc_gen_intrablock_jump(compiler_state &ctx, offs_t target_pc);
+	void drc_gen_hashjmp(drcuml_block &b, const uml::parameter &pc, uml::code_handle &handle);
+	void drc_gen_mode_change_check(compiler_state &ctx);
+	void drc_update_mode();
 	bool drc_gen_jcc32(compiler_state &ctx, uint8_t cc, bool is_rel32);
 	bool drc_gen_jcc_short16(compiler_state &ctx, uint8_t cc);
 	bool drc_gen_jcc16(compiler_state &ctx, uint8_t cc);

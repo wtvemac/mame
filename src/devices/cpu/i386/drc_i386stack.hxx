@@ -499,7 +499,7 @@ void i386_device::drc_gen_stack_fault_check(drcuml_block &b, int &label_ctr, con
 	UML_CMP(b, DRC_CYCLES, 0);
 	UML_EXHc(b, COND_LE, *m_out_of_cycles, DRC_PC);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 
 	UML_LABEL(b, fault_gp);
 	UML_CALLC(b, I386_CB(drc_stack_fault_gp_cb), this);
@@ -507,7 +507,7 @@ void i386_device::drc_gen_stack_fault_check(drcuml_block &b, int &label_ctr, con
 	UML_CMP(b, DRC_CYCLES, 0);
 	UML_EXHc(b, COND_LE, *m_out_of_cycles, DRC_PC);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 
 	UML_LABEL(b, done);
 }

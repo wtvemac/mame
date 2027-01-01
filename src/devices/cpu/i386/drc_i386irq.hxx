@@ -281,7 +281,7 @@ void i386_device::drc_gen_irq_deliver_realmode(compiler_state &ctx)
 	UML_MOV(b, DRC_PC, new_pc);
 
 	drc_flush_cycles(ctx);
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 }
 
 void i386_device::drc_gen_deliver_protected_same_priv(compiler_state &ctx, bool is_software, const uml::code_label bail, const uml::code_label done, const uml::parameter ret_eip, int cycle_count)
@@ -542,7 +542,7 @@ void i386_device::drc_gen_int_finish(compiler_state &ctx, const uml::parameter n
 	UML_ADD(b, new_pc, DRC_EIP, DRC_SEG(CS, base));
 	UML_MOV(b, DRC_PC, new_pc);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 }
 
 void i386_device::drc_gen_soft_int_realmode(compiler_state &ctx, uint32_t vector, uint32_t ret_eip, int trap_cycles)
@@ -599,7 +599,7 @@ void i386_device::drc_gen_soft_int_realmode(compiler_state &ctx, uint32_t vector
 
 	drc_flush_cycles(ctx);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 }
 
 void i386_device::drc_gen_iret_protected(compiler_state &ctx, const uml::code_label bail)
@@ -684,7 +684,7 @@ void i386_device::drc_gen_iret_protected(compiler_state &ctx, const uml::code_la
 	drc_flush_cycles(ctx);
 	UML_SUB(b, DRC_CYCLES, DRC_CYCLES, uml::mem(&m_core->pending_cycles));
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 
 	UML_LABEL(b, do_outer_priv);
 
@@ -820,7 +820,7 @@ void i386_device::drc_gen_iret_protected(compiler_state &ctx, const uml::code_la
 	drc_flush_cycles(ctx);
 	UML_SUB(b, DRC_CYCLES, DRC_CYCLES, uml::mem(&m_core->pending_cycles));
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 }
 
 void i386_device::drc_gen_iret_restore_eflags(compiler_state &ctx, const uml::parameter working_eflags, const uml::parameter packed_eflags)
@@ -1003,7 +1003,7 @@ bool i386_device::drc_pri_into(compiler_state &ctx)
 	UML_CMP(b, DRC_CYCLES, 0);
 	UML_EXHc(b, COND_LE, *m_out_of_cycles, next_pc);
 
-	UML_HASHJMP(b, DRC_SEG(CS, d), DRC_PC, *m_nocode);
+	drc_gen_hashjmp(b, DRC_PC, *m_nocode);
 
 	ctx.block_ended = true;
 
