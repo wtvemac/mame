@@ -146,16 +146,25 @@ private:
 
 void msntv2_state::device_resolve_objects()
 {
-	m_maincpu->drc_set_options((i386_device::I386DRC_FASTEST_OPTIONS | i386_device::I386DRC_SMC_CHECK_PVARI));
-
+	uint32_t default_drc_options = (i386_device::I386DRC_FASTEST_OPTIONS | i386_device::I386DRC_SMC_CHECK_NCONT | i386_device::I386DRC_SMC_CHECK_PCONT | i386_device::I386DRC_SMC_CHECK_PVARI);
 	if(system_bios() == 3) // == bios-zefie (refer to ROM_START below, it's the third BIOS option)
 	{
+		// 32-bit code is checked (no i386_device::I386DRC_SMC_32BITCONT_SKIP) so PC OSs can boot from NXT
+		m_maincpu->drc_set_options(default_drc_options);
+
 		m_maincpu->drc_set_cache_flush_hook(msntv2_state::NXT_ELF_START, [this] ()
 		{
 			m_nxt_elf_flushed = !m_nxt_elf_flushed;
 
+			// NXT apps don't modify its own code, so it can skip the slower check that's used for PC operating systems.
+			m_maincpu->drc_set_options(m_maincpu->drc_get_options() | i386_device::I386DRC_SMC_32BITCONT_SKIP);
+
 			return m_nxt_elf_flushed;
 		});
+	}
+	else
+	{
+		m_maincpu->drc_set_options(default_drc_options | i386_device::I386DRC_SMC_32BITCONT_SKIP);
 	}
 
 	const uint32_t PHYSICAL_RAM_SIZE = m_mcu->get_allocated_ram_size();

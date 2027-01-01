@@ -273,9 +273,18 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 
 	uint64_t compile_fault = 0;
 
-	if (compile_reason == EXECUTE_CACHE_FAULT)
+	const bool check_pagevri = PAGE_MODE_ENABLED && (m_drc_options & I386DRC_SMC_CHECK_PVARI) && mode != 0;
+	const bool check_content = drc_content_check_enabled(mode);
+
+	// Page variants only match the part of the sequence that's in the first page, so they can't be used if the entire sequence is checked at once.
+	const bool check_sequence = check_content && !check_pagevri;
+
+	const uint32_t hash_mode = mode;
+	const uint64_t variant_key = (uint64_t(hash_mode) << 32) | pc;
+
+	if (compile_reason == EXECUTE_CACHE_FAULT && !check_sequence)
 	{
-		auto variant_it = m_page_variants.find(pc);
+		auto variant_it = m_page_variants.find(variant_key);
 		if (variant_it != m_page_variants.end())
 		{
 			std::vector<page_variant_entry> &variants = variant_it->second;
@@ -286,7 +295,7 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 			{
 				if (variants[i].physical_page != cur_phys_page)
 					continue;
-				if (variants[i].checkval != drc_page_variant_checkval(pc))
+				if (variants[i].checkval != drc_page_variant_checkval(pc, variants[i].length))
 					continue;
 
 				drcuml_state::hash_codeptr reuse_entry = variants[i].entry;
@@ -297,7 +306,7 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 					variants.insert(variants.begin(), hit);
 				}
 
-				if (m_drc_uml.hash_set_codeptr(mode, pc, reuse_entry))
+				if (m_drc_uml.hash_set_codeptr(hash_mode, pc, reuse_entry))
 					return;
 
 				break;
@@ -311,6 +320,19 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 		drc_log_opcode_desc(desclist, 0);
 
 	bool compile_next_seq = (compile_reason == EXECUTE_CACHE_FAULT);
+
+	uint32_t first_seq_length = 4;
+	for (opcode_desc const *desc = desclist; desc != nullptr; desc = desc->next())
+	{
+		if (desc->pc == pc)
+		{
+			while (!desc->end_sequence() && desc->next() != nullptr)
+				desc = desc->next();
+
+			first_seq_length = desc->pc + desc->length - pc;
+			break;
+		}
+	}
 
 	bool succeeded = false;
 	while (!succeeded)
@@ -332,10 +354,10 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 							break;
 					assert(seqlast != nullptr);
 
-					bool hashnotexists = !m_drc_uml.hash_exists(mode, seqhead->pc);
+					bool hashnotexists = !m_drc_uml.hash_exists(hash_mode, seqhead->pc);
 					if (compile_next_seq || hashnotexists)
 					{
-						UML_HASH(b, mode, seqhead->pc);
+						UML_HASH(b, hash_mode, seqhead->pc);
 					}
 					else
 					{
@@ -356,17 +378,18 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 					UML_MOV(b, DRC_PC, seqhead->pc);
 					UML_SUB(b, DRC_EIP, seqhead->pc, DRC_SEG(CS, base));
 
-					if (PAGE_MODE_ENABLED)
+					if (check_sequence)
 					{
-						if ((m_drc_options & I386DRC_SMC_CHECK_PVARI) && mode != 0)
-							drc_gen_page_check(ctx);
-						if (m_drc_options & I386DRC_SMC_CHECK_PCONT)
-							drc_gen_content_check(ctx);
+						// Can't be modified if it's in ROM
+						if (PAGE_MODE_ENABLED || m_program->get_write_ptr(seqhead->pc) != nullptr)
+							drc_gen_sequence_check(ctx, seqhead->pc, seqlast->pc + seqlast->length);
 					}
-					else
+					else if (check_pagevri)
 					{
-						if ((m_drc_options & I386DRC_SMC_CHECK_NCONT) && m_program->get_write_ptr(seqhead->pc) != nullptr)
-							drc_gen_content_check(ctx);
+						drc_gen_page_check(ctx);
+
+						if (check_content)
+							drc_gen_page_sequence_check(ctx, seqlast->pc + seqlast->length);
 					}
 
 					// Check interrupts
@@ -427,14 +450,14 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 		}
 	}
 
-	if (compile_next_seq)
+	if (compile_next_seq && !check_sequence)
 	{
-		drcuml_state::hash_codeptr compiled_entry = m_drc_uml.hash_get_codeptr(mode, pc);
+		drcuml_state::hash_codeptr compiled_entry = m_drc_uml.hash_get_codeptr(hash_mode, pc);
 		if (compiled_entry)
 		{
-			std::vector<page_variant_entry> &variants = m_page_variants[pc];
+			std::vector<page_variant_entry> &variants = m_page_variants[variant_key];
 
-			uint32_t checkval = drc_page_variant_checkval(pc);
+			uint32_t checkval = drc_page_variant_checkval(pc, first_seq_length);
 
 			uint32_t cur_phys_page = drc_resolve_tlb_page(pc);
 
@@ -449,6 +472,7 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 
 			if (existing != variants.end())
 			{
+				existing->length   = first_seq_length;
 				existing->checkval = checkval;
 				existing->entry    = compiled_entry;
 			}
@@ -461,6 +485,7 @@ void i386_device::code_compile_block(uint8_t mode, offs_t pc, int compile_reason
 						variants.begin(),
 						page_variant_entry{
 								cur_phys_page,
+								first_seq_length,
 								checkval,
 								compiled_entry,
 						}
@@ -492,38 +517,24 @@ bool i386_device::generate_sequence_instruction(compiler_state &ctx, uint32_t &p
 		UML_MOV(b, uml::mem(&m_core->drc_ifallback_start_pc), ctx.cursor);
 
 
-	if (PAGE_MODE_ENABLED)
+	if (PAGE_MODE_ENABLED && (m_drc_options & I386DRC_SMC_CHECK_PVARI) && ctx.mode != 0)
 	{
-		const bool do_page_check    = (m_drc_options & I386DRC_SMC_CHECK_PVARI) && ctx.mode != 0;
-		const bool do_content_check = (m_drc_options & I386DRC_SMC_CHECK_PCONT);
-		if (do_page_check || do_content_check)
+		const uint32_t this_page = ctx.cursor >> 12;
+		if (this_page != page_offset)
 		{
-			const uint32_t this_page = ctx.cursor >> 12;
-			if (this_page != page_offset)
+			drc_flush_cycles(ctx);
+			drc_gen_page_check(ctx);
+
+			if (drc_content_check_enabled(ctx.mode))
 			{
-				drc_flush_cycles(ctx);
-				if (do_page_check)
-					drc_gen_page_check(ctx);
-				if (do_content_check)
-					drc_gen_content_check(ctx);
-				page_offset = this_page;
+				opcode_desc const *seqlast = desc;
+				while (!seqlast->end_sequence() && seqlast->next() != nullptr)
+					seqlast = seqlast->next();
+
+				drc_gen_page_sequence_check(ctx, seqlast->pc + seqlast->length);
 			}
-		}
-	}
-	else
-	{
-		if (m_drc_options & I386DRC_SMC_CHECK_NCONT)
-		{
-			const uint32_t this_page = ctx.cursor >> 12;
-			if (this_page != page_offset)
-			{
-				if (m_program->get_write_ptr(ctx.cursor) != nullptr)
-				{
-					drc_flush_cycles(ctx);
-					drc_gen_content_check(ctx);
-				}
-				page_offset = this_page;
-			}
+
+			page_offset = this_page;
 		}
 	}
 
@@ -698,6 +709,11 @@ void i386_device::drc_set_options(uint32_t options)
 {
 	if (!allow_drc())
 		return;
+
+
+	// If options are changed mid-run then clear the DRC cache since the cache was built using the old options
+	if (m_core != nullptr && m_drc_options != options)
+		m_core->drc_cache_dirty = true;
 
 	m_drc_options = options;
 }
@@ -878,9 +894,25 @@ void i386_device::clear_fastpaged(uint32_t select_start)
 // Self-modified code checking
 // ----------------------------------------------------------------------------
 
-inline uint32_t i386_device::drc_page_variant_checkval(offs_t pc)
+bool i386_device::drc_content_check_enabled(uint8_t mode)
 {
-	return drc_peek32(pc);
+	if (mode != 0 && (m_drc_options & I386DRC_SMC_32BITCONT_SKIP))
+		return false;
+	else if (PAGE_MODE_ENABLED)
+		return (m_drc_options & I386DRC_SMC_CHECK_PCONT);
+	else
+		return (m_drc_options & I386DRC_SMC_CHECK_NCONT);
+}
+
+inline uint32_t i386_device::drc_page_variant_checkval(offs_t pc, uint32_t length)
+{
+	length = std::min<uint32_t>(length, 0x1000 - (pc & 0xfff));
+
+	uint32_t hash = 0x811c9dc5;
+	for (uint32_t i = 0; i < length; i++)
+		hash = (hash ^ drc_peek8(pc + i)) * 0x01000193;
+
+	return hash;
 }
 
 void i386_device::drc_gen_page_check(compiler_state &ctx)
@@ -923,21 +955,106 @@ void i386_device::drc_gen_page_check(compiler_state &ctx)
 	UML_LABEL(b, mapping_ok);
 }
 
-inline uint32_t i386_device::drc_content_checkval(offs_t pc)
+void i386_device::drc_gen_page_sequence_check(compiler_state &ctx, offs_t end_pc)
 {
-	return drc_peek32(pc);
+	drcuml_block &b = ctx.block;
+
+	const uml::parameter &runtime_data = I0;
+
+	const uint32_t phys_page = drc_resolve_tlb_page(ctx.cursor);
+	if (phys_page == 0xffffffff)
+		return;
+
+	const uint32_t phys_start = (phys_page | (ctx.cursor & 0xfff)) & m_core->a20_mask;
+	const uint32_t length = std::min<uint32_t>(end_pc - ctx.cursor, 0x1000 - (ctx.cursor & 0xfff));
+
+	for (int ramnum = 0; ramnum < m_fastram_select; ramnum++)
+	{
+		const fastram_entry &fi = m_fastram[ramnum];
+		if (fi.readonly || fi.virtual_base || fi.excluded_count > 0)
+			continue;
+		if (phys_start < fi.start || (phys_start + length - 1) > fi.end)
+			continue;
+
+		uint8_t *const fastram_ptr = (uint8_t *)fi.base + (phys_start - fi.start);
+
+		for (uint32_t i = 0; i < length;)
+		{
+			const uint32_t bytes_left = length - i;
+
+			if (bytes_left >= 8)
+			{
+				UML_DLOAD(b, runtime_data, fastram_ptr + i, 0, SIZE_QWORD, SCALE_x1);
+				UML_DCMP(b, runtime_data, drc_peek32(ctx.cursor + i) | (uint64_t(drc_peek32(ctx.cursor + i + 4)) << 32));
+				i += 8;
+			}
+			else if (bytes_left >= 4)
+			{
+				UML_LOAD(b, runtime_data, fastram_ptr + i, 0, SIZE_DWORD, SCALE_x1);
+				UML_CMP(b, runtime_data, drc_peek32(ctx.cursor + i));
+				i += 4;
+			}
+			else if (bytes_left >= 2)
+			{
+				UML_LOAD(b, runtime_data, fastram_ptr + i, 0, SIZE_WORD, SCALE_x1);
+				UML_CMP(b, runtime_data, drc_peek16(ctx.cursor + i));
+				i += 2;
+			}
+			else
+			{
+				UML_LOAD(b, runtime_data, fastram_ptr + i, 0, SIZE_BYTE, SCALE_x1);
+				UML_CMP(b, runtime_data, drc_peek8(ctx.cursor + i));
+				i += 1;
+			}
+			UML_EXHc(b, COND_NE, *m_cachefault, ctx.cursor);
+		}
+
+		return;
+	}
+
+	if (m_program->get_write_ptr(phys_start) != nullptr) // Not in ROM
+		// Didn't match a fastram entry (and it's not in ROM), so use the slower check
+		drc_gen_sequence_check(ctx, ctx.cursor, ctx.cursor + length);
 }
 
-void i386_device::drc_gen_content_check(compiler_state &ctx)
+void i386_device::drc_gen_sequence_check(compiler_state &ctx, offs_t start_pc, offs_t end_pc)
+{
+	for (offs_t addr = start_pc; addr < end_pc; addr += 4)
+	{
+		const uint32_t bytes_left = end_pc - addr;
+
+		drc_gen_content_check(ctx, addr, (bytes_left >= 4) ? 0xffffffff : ((1U << (bytes_left * 8)) - 1), start_pc);
+	}
+}
+
+inline uint32_t i386_device::drc_content_checkval(offs_t pc, uint32_t mask)
+{
+	if (mask == 0xffffffff)
+	{
+		return drc_peek32(pc);
+	}
+	else
+	{
+		// Only read what's in the mask, since the rest may be in a page that isn't mapped
+		uint32_t data = 0;
+		for (int i = 0; i < 4; i++)
+			if ((mask >> (i * 8)) & 0xff)
+				data |= uint32_t(drc_peek8(pc + i)) << (i * 8);
+
+		return data & mask;
+	}
+}
+
+void i386_device::drc_gen_content_check(compiler_state &ctx, offs_t addr, uint32_t mask, offs_t fault_pc)
 {
 	drcuml_block &b = ctx.block;
 
 	const uml::code_label content_ok = NEW_LBL(ctx);
 
-	const uint32_t compile_time_data = drc_content_checkval(ctx.cursor);
+	const uint32_t compile_time_data = drc_content_checkval(addr, mask);
 
 	if (m_drc_uml.logging())
-		b.append_comment("[Content Validation for %08X]", ctx.cursor);
+		b.append_comment("[Content Validation for %08X]", addr);
 
 	if (!PAGE_MODE_ENABLED && !debugger_enabled())
 	{
@@ -946,17 +1063,19 @@ void i386_device::drc_gen_content_check(compiler_state &ctx)
 			fastram_entry &fi = m_fastram[ramnum];
 			if (fi.readonly)
 				continue;
-			if (ctx.cursor < fi.start || (ctx.cursor + 3) > fi.end)
+			if (addr < fi.start || (addr + 3) > fi.end)
 				continue;
 
 			const uml::parameter &runtime_data = I0;
 
 			void *fastbase = (uint8_t *)fi.base - fi.start;
 
-			UML_LOAD(b, runtime_data, fastbase, ctx.cursor, SIZE_DWORD, SCALE_x1);
+			UML_LOAD(b, runtime_data, fastbase, addr, SIZE_DWORD, SCALE_x1);
 
+			if (mask != 0xffffffff)
+				UML_AND(b, runtime_data, runtime_data, mask);
 			UML_CMP(b, runtime_data, compile_time_data);
-			UML_EXHc(b, COND_NE, *m_cachefault, ctx.cursor);
+			UML_EXHc(b, COND_NE, *m_cachefault, fault_pc);
 
 			UML_LABEL(b, content_ok);
 
@@ -969,38 +1088,46 @@ void i386_device::drc_gen_content_check(compiler_state &ctx)
 	const uml::parameter &scratch      = I2;
 	const uml::code_label take_slow    = NEW_LBL(ctx);
 
-	if (DWORD_ALIGNED(ctx.pc))
+	if (DWORD_ALIGNED(addr))
 	{
-		drc_gen_privileged_read32(b, ctx.label_ctr, runtime_data, ctx.pc, scratch, take_slow);
+		drc_gen_privileged_read32(b, ctx.label_ctr, runtime_data, addr, scratch, take_slow);
 
+		if (mask != 0xffffffff)
+			UML_AND(b, runtime_data, runtime_data, mask);
 		UML_CMP(b, runtime_data, compile_time_data);
 		UML_JMPc(b, COND_E, content_ok);
 	}
 	else
 	{
-		const uint32_t lo_bytes = 4 - (ctx.pc & 3);
+		const uint32_t lo_bytes = 4 - (addr & 3);
 		const uint32_t hi_bytes = 4 - lo_bytes;
-		const uint32_t lo_shift = (ctx.pc & 3) * 8;
+		const uint32_t lo_shift = (addr & 3) * 8;
 		const uint32_t splice   = lo_bytes * 8;
 
-		const offs_t aligned_lo = ctx.pc & ~offs_t(3);
+		const offs_t aligned_lo = addr & ~offs_t(3);
 		const offs_t aligned_hi = aligned_lo + 4;
 
 		drc_gen_privileged_read32(b, ctx.label_ctr, runtime_data, aligned_lo, scratch, take_slow);
 		UML_SHR(b, runtime_data, runtime_data, lo_shift);
 		UML_AND(b, runtime_data, runtime_data, (uint32_t)((1ULL << splice) - 1));
 
-		drc_gen_privileged_read32(b, ctx.label_ctr, hi_word, aligned_hi, scratch, take_slow);
-		UML_AND(b, hi_word, hi_word, (uint32_t)((1ULL << (hi_bytes * 8)) - 1));
-		UML_SHL(b, hi_word, hi_word, splice);
-		UML_OR(b, runtime_data, runtime_data, hi_word);
+		// The high part may be in a page that isn't mapped, so don't read it if it's not in the mask
+		if ((mask >> splice) != 0)
+		{
+			drc_gen_privileged_read32(b, ctx.label_ctr, hi_word, aligned_hi, scratch, take_slow);
+			UML_AND(b, hi_word, hi_word, (uint32_t)((1ULL << (hi_bytes * 8)) - 1));
+			UML_SHL(b, hi_word, hi_word, splice);
+			UML_OR(b, runtime_data, runtime_data, hi_word);
+		}
 
+		if (mask != 0xffffffff)
+			UML_AND(b, runtime_data, runtime_data, mask);
 		UML_CMP(b, runtime_data, compile_time_data);
 		UML_JMPc(b, COND_E, content_ok);
 	}
 
 	UML_LABEL(b, take_slow);
-	UML_EXH(b, *m_cachefault, ctx.pc);
+	UML_EXH(b, *m_cachefault, fault_pc);
 
 	UML_LABEL(b, content_ok);
 }

@@ -51,9 +51,9 @@ public:
 	// Inline lazy flag evaluation rather than using shared invariant code with a JMPT
 	// guest code will run faster but will increase the need for DRC cache. Use if DRC cache size isn't an issue.
 	static constexpr uint32_t I386DRC_INLINE_LAZY_FLAGS  = 0x00000002;
-	// Self-modified-code check during non-page mode using content checksum
+	// Self-modified-code check during non-page mode using the content of the entire sequence
 	static constexpr uint32_t I386DRC_SMC_CHECK_NCONT    = 0x00000004;
-	// Self-modified-code check during page mode using content checksum
+	// Self-modified-code check during page mode using the content of the entire sequence. This is faster when used with I386DRC_SMC_CHECK_PVARI.
 	static constexpr uint32_t I386DRC_SMC_CHECK_PCONT    = 0x00000008;
 	// Self-modified-code check during page mode using faster page variant check
 	static constexpr uint32_t I386DRC_SMC_CHECK_PVARI    = 0x00000010;
@@ -73,6 +73,8 @@ public:
 	static constexpr uint32_t I386DRC_SKIP_IOCHECKS      = 0x00000800;
 	// Skip the limit, expand down and access checks during stack operations
 	static constexpr uint32_t I386DRC_SKIP_STACKCHECKS   = 0x00001000;
+	// Skip the I386DRC_SMC_CHECK_NCONT and I386DRC_SMC_CHECK_PCONT checks for 32-bit code
+	static constexpr uint32_t I386DRC_SMC_32BITCONT_SKIP = 0x00002000;
 
 	// Options that have a high chance of guest code working but it may not be fast.
 	static constexpr uint32_t I386DRC_SAFE_OPTIONS    = (I386DRC_SMC_CHECK_NCONT | I386DRC_SMC_CHECK_PCONT);
@@ -717,10 +719,11 @@ protected:
 	struct page_variant_entry
 	{
 		uint32_t   physical_page;
+		uint32_t   length;
 		uint32_t   checkval;
 		drcuml_state::hash_codeptr entry;
 	};
-	std::unordered_map<offs_t, std::vector<page_variant_entry>> m_page_variants;
+	std::unordered_map<uint64_t, std::vector<page_variant_entry>> m_page_variants;
 
 	enum : int
 	{
@@ -816,10 +819,13 @@ protected:
 	void           build_drc_opcode_table(uint32_t features);
 	bool           drc_dispatch_one(compiler_state &ctx, opcode_desc const *desc);
 	bool           fastram_excluded_compare(const offs_t *a, int acount, const offs_t *b, int bcount);
-	uint32_t       drc_page_variant_checkval(offs_t pc);
+	bool           drc_content_check_enabled(uint8_t mode);
+	uint32_t       drc_page_variant_checkval(offs_t pc, uint32_t length);
 	void           drc_gen_page_check(compiler_state &ctx);
-	uint32_t       drc_content_checkval(offs_t pc);
-	void           drc_gen_content_check(compiler_state &ctx);
+	void           drc_gen_page_sequence_check(compiler_state &ctx, offs_t end_pc);
+	void           drc_gen_sequence_check(compiler_state &ctx, offs_t start_pc, offs_t end_pc);
+	uint32_t       drc_content_checkval(offs_t pc, uint32_t mask);
+	void           drc_gen_content_check(compiler_state &ctx, offs_t addr, uint32_t mask, offs_t fault_pc);
 	compiler_state drc_create_compiler_state(drcuml_block &b, int &label_ctr, offs_t pc, offs_t eip, uint8_t mode);
 	bool           drc_gen_control_transfer_cb(compiler_state &ctx, offs_t &cursor, void (*cfunc)(void *), void *param, bool end_block = true);
 	bool           drc_gen_interpreter_fallback(compiler_state &ctx);

@@ -2808,6 +2808,7 @@ void i386_device::i386_set_a20_line(int state)
 {
 	const offs_t new_mask = state ? ~offs_t(0) : ~(offs_t(1) << 20);
 
+	// Don't flush if the value hasn't changed.
 	if (new_mask != m_core->a20_mask)
 	{
 		m_core->a20_mask = new_mask;
@@ -2815,7 +2816,10 @@ void i386_device::i386_set_a20_line(int state)
 		// TODO: how does A20M and the tlb interact
 		vtlb_flush_dynamic();
 
-		m_core->drc_cache_dirty = true;
+		// No need to flush if the content checks cover all code, since they'll catch anything that changed
+		constexpr uint32_t ALL_CONT = (I386DRC_SMC_CHECK_NCONT | I386DRC_SMC_CHECK_PCONT);
+		if ((m_drc_options & (ALL_CONT | I386DRC_SMC_32BITCONT_SKIP)) != ALL_CONT)
+			m_core->drc_cache_dirty = true;
 	}
 }
 

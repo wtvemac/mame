@@ -873,6 +873,12 @@ bool i386_device::drc_pri_int(compiler_state &ctx)
 
 	drc_gen_flags_all(ctx);
 
+	// In DOS there's a int386(vector, &inregs, &outregs) function that self-modifies an INT instruction with the runtime vector parameter.
+	// There's no ModR/M with the INT instruction so it needs to modify the instruction bytes to have a configurable vector parameter.
+	// This recompiles the DRC code so it's not stale
+	if (drc_content_check_enabled(ctx.mode) && ctx.desc->length < 4)
+		drc_gen_content_check(ctx, ctx.desc->pc, (1U << (ctx.desc->length * 8)) - 1, ctx.desc->pc);
+
 	if (PROTECTED_MODE)
 	{
 		if (m_drc_options & I386DRC_SKIP_STACKCHECKS)
