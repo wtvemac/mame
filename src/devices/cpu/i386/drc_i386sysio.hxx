@@ -73,6 +73,26 @@ inline void i386_device::drc_gen_io_permission_check(compiler_state &ctx)
 	UML_LABEL(b, allowed);
 }
 
+inline void i386_device::drc_gen_cpl0_check(compiler_state &ctx)
+{
+	if (PROTECTED_MODE)
+	{
+		drcuml_block &b = ctx.block;
+
+		const uml::code_label allowed = NEW_LBL(ctx);
+
+		drc_flush_cycles(ctx);
+
+		UML_CMP(b, uml::mem(&m_core->CPL), 0);
+		UML_JMPc(b, COND_E, allowed);
+
+		offs_t fault_pc = CTRANSFER_USE_PC;
+		drc_gen_control_transfer_cb(ctx, fault_pc, I386_CB(drc_io_fault_cb), this, false);
+
+		UML_LABEL(b, allowed);
+	}
+}
+
 inline void i386_device::drc_gen_io_remap_check(compiler_state &ctx)
 {
 	if ((m_drc_options & I386DRC_SKIP_IOCHECKS))
@@ -671,6 +691,8 @@ inline bool i386_device::drc_gen_0f01_lgdt(compiler_state &ctx, uint8_t modrm, b
 	if (is_reg)
 		return false;
 
+	drc_gen_cpl0_check(ctx);
+
 	(this->*ctx.gen_ea)(ctx);
 
 	UML_MOV(b, addr_save, ea_result);
@@ -696,6 +718,8 @@ inline bool i386_device::drc_gen_0f01_lidt(compiler_state &ctx, uint8_t modrm, b
 
 	if (is_reg)
 		return false;
+
+	drc_gen_cpl0_check(ctx);
 
 	(this->*ctx.gen_ea)(ctx);
 
@@ -744,6 +768,8 @@ inline bool i386_device::drc_gen_0f01_lmsw(compiler_state &ctx, uint8_t modrm, b
 
 	const uml::parameter &mem_data = I2;
 
+	drc_gen_cpl0_check(ctx);
+
 	if (is_reg)
 	{
 		UML_AND(b, DRC_SCR32, DRC_GET_MRM_RM32(modrm), 0xffff);
@@ -776,6 +802,8 @@ inline bool i386_device::drc_gen_0f01_invlpg(compiler_state &ctx, uint8_t modrm,
 
 	if (is_reg)
 		return false;
+
+	drc_gen_cpl0_check(ctx);
 
 	(this->*ctx.gen_ea)(ctx);
 
@@ -822,6 +850,8 @@ bool i386_device::drc_x0f_clts(compiler_state &ctx)
 {
 	drcuml_block &b = ctx.block;
 
+	drc_gen_cpl0_check(ctx);
+
 	drc_flush_cycles(ctx);
 	// Remove task switched flag
 	UML_AND(b, DRC_CR(0), DRC_CR(0), ~CR0_TS);
@@ -838,6 +868,8 @@ bool i386_device::drc_x0f_mov_r32_cr(compiler_state &ctx)
 	uint8_t modrm  = drc_get_modrm(ctx);
 	uint8_t cr_idx = MRM_REG(modrm);
 	uint8_t dst    = MRM_RM32(modrm);
+
+	drc_gen_cpl0_check(ctx);
 
 	switch (cr_idx)
 	{
@@ -865,6 +897,8 @@ bool i386_device::drc_x0f_mov_cr_r32(compiler_state &ctx)
 	uint8_t modrm = drc_get_modrm(ctx);
 	uint8_t cr    = MRM_REG(modrm);
 	uint8_t src   = MRM_RM32(modrm);
+
+	drc_gen_cpl0_check(ctx);
 
 	switch (cr)
 	{

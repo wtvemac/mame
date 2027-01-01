@@ -1124,6 +1124,7 @@ protected:
 	// DRC I/O, system management, cpuid
 	void drc_gen_get_io_port(compiler_state &ctx);
 	void drc_gen_io_permission_check(compiler_state &ctx);
+	void drc_gen_cpl0_check(compiler_state &ctx);
 	void drc_gen_io_remap_check(compiler_state &ctx);
 	void drc_io_fault_cb();
 	bool drc_pri_io_read8(compiler_state &ctx);
