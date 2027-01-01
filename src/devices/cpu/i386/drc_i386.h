@@ -211,6 +211,9 @@ struct i386_device::compiler_state
 	int          &label_ctr;
 	bool          block_ended;
 
+	// Set by STI and POP SS, IF is set before the next instruction is generated
+	bool interrupt_shadow = false;
+
 	i386_device *cpu    = nullptr;
 	offs_t       pc     = 0;
 	offs_t       eip    = 0;

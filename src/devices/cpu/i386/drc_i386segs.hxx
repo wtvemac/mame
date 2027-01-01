@@ -746,6 +746,9 @@ inline bool i386_device::drc_gen_pop_sreg(compiler_state &ctx, int seg, void (*s
 		drc_gen_control_transfer_cb(ctx, ctx.cursor, slow_cfunc, this, false);
 	}
 
+	if (seg == SS)
+		ctx.interrupt_shadow = true;
+
 	drc_record_cycles(ctx, CYCLES_POP_SREG);
 
 	return true;

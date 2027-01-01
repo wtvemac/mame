@@ -150,23 +150,42 @@ void i386_device::drc_get_irq_vector_cb()
 // UML Helpers
 // ----------------------------------------------------------------------------
 
+void i386_device::drc_gen_end_interrupt_shadow(compiler_state &ctx)
+{
+	drcuml_block &b = ctx.block;
+
+	const uml::code_label done = NEW_LBL(ctx);
+
+	// POP SS only sets this if IF was set
+	UML_CMP(b, uml::mem(&m_core->delayed_interrupt_enable), 0);
+	UML_JMPc(b, COND_Z, done);
+
+	UML_MOV(b, uml::mem(&m_core->IF), 1);
+	UML_MOV(b, uml::mem(&m_core->delayed_interrupt_enable), 0);
+
+	UML_LABEL(b, done);
+}
+
 void i386_device::drc_gen_irq_poll(compiler_state &ctx)
 {
 	drcuml_block &b = ctx.block;
 
 	const uml::parameter &deliver_result = I0;
 
-	const uml::code_label skip_sti  = NEW_LBL(ctx);
 	const uml::code_label no_irq    = NEW_LBL(ctx);
 	const uml::code_label take_slow = NEW_LBL(ctx);
 	const uml::code_label done      = NEW_LBL(ctx);
+	const uml::code_label no_shadow = NEW_LBL(ctx);
 
+	// No interrupt between STI or a load of SS and the instruction after it
 	UML_CMP(b, uml::mem(&m_core->delayed_interrupt_enable), 0);
-	UML_JMPc(b, COND_Z, skip_sti);
+	UML_JMPc(b, COND_Z, no_shadow);
 
 	UML_MOV(b, uml::mem(&m_core->IF), 1);
 	UML_MOV(b, uml::mem(&m_core->delayed_interrupt_enable), 0);
-	UML_LABEL(b, skip_sti);
+	UML_JMP(b, no_irq);
+
+	UML_LABEL(b, no_shadow);
 
 	UML_CMP(b, uml::mem(&m_core->irq_state), 0);
 	UML_JMPc(b, COND_Z, no_irq);

@@ -1599,6 +1599,8 @@ bool i386_device::drc_pri_sti(compiler_state &ctx)
 	drc_flush_cycles(ctx);
 	UML_MOV(b, uml::mem(&m_core->delayed_interrupt_enable), 1);
 
+	ctx.interrupt_shadow = true;
+
 	drc_record_cycles(ctx, CYCLES_STI);
 
 	return true;

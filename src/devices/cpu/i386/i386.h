@@ -1024,6 +1024,7 @@ protected:
 	void static_generate_iret_protected();
 	void static_generate_retf_protected();
 	void drc_gen_irq_poll(compiler_state &ctx);
+	void drc_gen_end_interrupt_shadow(compiler_state &ctx);
 	void drc_gen_irq_deliver_realmode(compiler_state &ctx);
 	void drc_gen_deliver_protected_same_priv(compiler_state &ctx, bool is_software, const uml::code_label bail, const uml::code_label done, const uml::parameter ret_eip, int cycle_count);
 	void drc_gen_deliver_protected_inner_priv(compiler_state &ctx, const uml::parameter new_eip, const uml::parameter target_cs_selector, const uml::parameter target_cs_v1, const uml::parameter target_cs_v2, const uml::parameter dpl, const uml::parameter ret_eip, int cycle_count, const uml::code_label bail);

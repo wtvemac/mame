@@ -77,13 +77,6 @@ void i386_device::execute_run_drc()
 			m_core->drc_cache_dirty = false;
 		}
 
-		if (m_core->delayed_interrupt_enable)
-		{
-			m_core->IF = 1;
-
-			m_core->delayed_interrupt_enable = 0;
-		}
-
 		execute_result = m_drc_uml.execute(*m_entry);
 
 		switch (execute_result)
@@ -513,6 +506,13 @@ bool i386_device::generate_sequence_instruction(compiler_state &ctx, uint32_t &p
 	UML_MOV(b, DRC_PC, ctx.cursor);
 	UML_SUB(b, DRC_EIP, ctx.cursor, DRC_SEG(CS, base));
 
+	// The previous instruction was STI or POP SS, IF has to be set before this one runs
+	if (ctx.interrupt_shadow)
+	{
+		drc_gen_end_interrupt_shadow(ctx);
+		ctx.interrupt_shadow = false;
+	}
+
 	if (DEBUG_INTERP_FALLBACK)
 		UML_MOV(b, uml::mem(&m_core->drc_ifallback_start_pc), ctx.cursor);
 
@@ -664,12 +664,6 @@ void i386_device::drc_interpreter_step_one()
 	m_core->prev_eip   = m_core->eip;
 	m_core->ext        = 1;
 
-	if (m_core->delayed_interrupt_enable)
-	{
-		m_core->IF = 1;
-
-		m_core->delayed_interrupt_enable = 0;
-	}
 	uint8_t old_tf = m_core->TF;
 
 	drc_catch_fault_inplace(
@@ -1182,6 +1176,13 @@ template <typename Body> inline void i386_device::drc_catch_fault_inplace_sync(B
 		m_core->prev_eip = m_core->eip;
 		drc_enter_interpreter();
 
+		// STI or a load of SS right before the faulting instruction only holds off interrupts. The saved flags have IF set.
+		if (m_core->delayed_interrupt_enable)
+		{
+			m_core->IF                       = 1;
+			m_core->delayed_interrupt_enable = 0;
+		}
+
 		m_core->ext = 1;
 		i386_trap_with_error(fault & 0xffffffff, 0, 0, fault >> 32);
 
@@ -1195,6 +1196,8 @@ inline i386_device::compiler_state i386_device::drc_create_compiler_state(drcuml
 		.block       = b,
 		.label_ctr   = label_ctr,
 		.block_ended = false,
+
+		.interrupt_shadow = false,
 
 		.cpu    = this,
 		.pc     = pc,
